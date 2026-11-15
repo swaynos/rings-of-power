@@ -22,17 +22,17 @@ delegation is a hypothesis, not a guaranteed improvement.
 Human
   |
   v
-One Ring -----> direct work
-  |                 |
-  v                 v
-Control layer <--> task and evidence store <--> artifacts and logs
+OpenCode shared server
   |
-  +--> bounded worker sessions <-- relevant workshop resources
-  +--> on-demand reconciliation, recovery, and approach review
-  |
-  +--> OpenCode v2 runtime and configured providers
+  +-- One Ring and bounded worker sessions
+  +-- Rings control layer
+  |     +-- Assignment, verification, and update coordination
+  +-- Native session, message, and usage records
+  +-- Managed plugin storage for orchestration metadata
+  +-- Relevant workshop resources and configured providers
 ```
 
+Artifacts remain at their actual sources. Metadata references their versions.
 A profile is reusable instructions, permissions, and model settings. A session
 is one execution of a profile. A workshop is a collection of specialist
 resources, not an agent management layer.
@@ -47,6 +47,18 @@ resources, not an agent management layer.
 - **ARCH-003:** The system MUST start with one active execution assignment.
   Additional workers MAY be enabled when independent work justifies their
   coordination and integration costs.
+- **ARCH-004:** Rings MUST use OpenCode's supported native records when they
+  meet a requirement. It MUST store only additional orchestration metadata
+  needed to meet the remaining requirements.
+- **ARCH-005:** Rings MUST use OpenCode-managed persistence. It MUST NOT
+  create a separate Rings database or access OpenCode's private database
+  directly.
+
+OpenCode owns persistence. The deterministic control layer owns orchestration
+decisions. The initial supported arrangement is one PC and the normal shared
+OpenCode server. Multiple sessions can run in that server. Remote model
+providers remain permitted. Concurrent independent servers that write the same
+orchestration records are outside the initial support boundary.
 
 ## Roles and authority
 
@@ -88,6 +100,7 @@ resources, not an agent management layer.
 ## Design choices
 
 - Use OpenCode v2 for execution and a small control layer for enforcement.
+- Coordinate protected updates locally and reconcile interrupted work.
 - Keep role identifiers separate from display names.
 - Use ordinary software for reliable deterministic work.
 - Let the One Ring complete small tasks directly when delegation adds overhead.

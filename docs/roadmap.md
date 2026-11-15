@@ -9,19 +9,24 @@ Scenario identifiers refer to [verification](verification.md#acceptance-scenario
 assignment.
 
 **Entry:** Review the specification. Select the initial runtime and connection
-for testing.
+for testing. Establish the shared-server boundary and pin versions for the
+initial integration. Verify managed storage, coordinator sharing, and native
+session mapping before dispatch.
 
 **Deliverables:**
 
 - One Ring profile and one Sol medium worker profile.
 - Minimal assignment and result contracts and durable task state.
+- OpenCode-managed metadata, shared update coordination, reservations, and
+  dispatch intent with an interrupted-dispatch recovery path.
 - Explicit effective model selection and usage measurement.
 - One artifact acceptance check and delivery record.
 
 **Requirements:** `AUTH-002`, `ARCH-001`, `ARCH-002`, `CON-001`,
-`CON-004`, `CTX-001`, `MODEL-001`, `MODEL-002`, `RUN-003`, `VER-001`.
+`CON-004`, `CTX-001`, `MODEL-001`, `MODEL-002`, `RUN-003`, `VER-001`,
+`ARCH-004`, `ARCH-005`, `PERSIST-001`, `STATE-006`, `STATE-007`.
 
-**Exit:** `S01` and `S02` pass with inspectable evidence. The worker receives
+**Exit:** `S01`, `S02`, and `S20` pass with inspectable evidence. The worker receives
 the intended context and permissions. The One Ring can also complete a small
 task directly.
 
@@ -33,16 +38,19 @@ external actions.
 **Entry:** Stage 1 passes.
 
 **Deliverables:** State and event validation, permission controls, budget
-reservations, cancellation, stale-result handling, and restart reconciliation.
+reservations, cancellation, stale-result handling, reload handover, and restart
+reconciliation. Exercise failed and uncertain writes.
 
 **Requirements:** `AUTH-001`, `AUTH-003`, `ARCH-003`, `CON-002`, `CON-003`,
 `REC-001` through `REC-005`, `STATE-001` through `STATE-005`, `BUD-001`
 through `BUD-004`, `FAIL-001` through `FAIL-005`, `ROLE-001`, `RUN-001`,
-`RUN-002`, and `VER-002`, `VER-003`, `VER-005`.
+`RUN-002`, `VER-002`, `VER-003`, `VER-005`, `STATE-008`, and `PERSIST-002`
+through `PERSIST-011`.
 
-**Exit:** `S03` through `S12` and `S16` through `S18` pass. Cancellation
-reaches active work, or the test records a blocker. Do not expand concurrency
-until the controls work.
+**Exit:** `S03` through `S12`, `S16` through `S18`, and `S21` through `S26`
+pass. Cancellation reaches active work and effects are reconciled. A recorded
+blocker is not a passing test. Do not expand concurrency until the controls
+work.
 
 ## Stage 3: selective capabilities
 
@@ -85,7 +93,7 @@ The implementation owner proposes technical choices and supporting evidence.
 
 | Decision | Impact and evidence needed | Owner | Latest stage |
 |---|---|---|---|
-| OpenCode and plugin version pins | Compatibility; installed-package and integration tests | Implementation owner | Before Stage 3 exit |
+| OpenCode and plugin version pins | Compatibility; installed-package and integration tests | Implementation owner | Before Stage 1 dispatch |
 | Strict or soft budget | Spending exposure; request-boundary and in-flight tests | Human for material cost; implementation owner proposes | Stage 2 |
 | External-effect reconciliation | Duplicate-action risk; interrupted-run tests for each effect | Implementation owner; human for unresolved authority | Stage 2 |
 | Isolation boundary | Worker access risk; deliberate denial tests | Human for authority; implementation owner proposes | Stage 2 |
@@ -93,4 +101,5 @@ The implementation owner proposes technical choices and supporting evidence.
 | First workshop | Maintenance cost; demonstrated recurring need and reusable assets | Implementation owner | Stage 3 |
 | Comparative decision thresholds | Evaluation outcome; baseline variance and human priorities | Human | Before Stage 4 trials |
 | Second provider | Model diversity and cost; named model, connection, role, and trials | Human and implementation owner | Deferred extension |
-| Artifact identity, retention, and ledger schema | Reproducibility and storage; implementation tests | Implementation owner | Relevant stage before use |
+| Metadata layout, coordinator scope, and native record mapping | Consistency; shared-instance and recovery tests | Implementation owner | Before Stage 1 dispatch |
+| Artifact identity, metadata retention, export, and deletion | Reproducibility and lifecycle; implementation tests | Implementation owner | Stage 2 |

@@ -27,6 +27,10 @@ These are specification scenarios, not claims of passing tests. Stage numbers
 refer to the [roadmap](roadmap.md). Each scenario requires a recorded test
 result, relevant event IDs, and the indicated evidence.
 
+Use deterministic tests for coordinator behavior, integration tests for real
+OpenCode storage and native records, and interrupted-run tests for recovery.
+A fake storage adapter alone does not prove OpenCode persistence behavior.
+
 | ID and requirements | Preconditions and trigger | Expected behavior and evidence | Stage |
 |---|---|---|---|
 | `S01` AUTH-002, ARCH-001, CON-001, CON-004, CTX-001, MODEL-001, MODEL-002, RUN-003, VER-001 | Valid goal; delegate one bounded task | Assignment, effective request, artifact, checks, and delivery are linked | 1 |
@@ -48,6 +52,16 @@ result, relevant event IDs, and the indicated evidence.
 | `S17` STATE-004, VER-003, VER-005 | Deliver with outstanding uncertainty and no explicit approval | Report limits and appropriate review; record delivery without human acceptance | 2 |
 | `S18` FAIL-001, FAIL-004, BUD-003 | Transient failure and restart with unresolved reservation | Bound retries with delay; preserve reservation and reconcile before release | 2 |
 | `S19` VER-006, VER-007, MODEL-004 | Compare routing on representative and held-out tasks | Record comparable baselines, repeated trials, total cost, and held-out results | 4 |
+| `S20` ARCH-004, ARCH-005, PERSIST-001 | Run a managed goal and inspect its records | Native records supply available execution facts; managed metadata links identities; no separate Rings database or private database access | 1 |
+| `S21` PERSIST-004, PERSIST-005, PERSIST-008, BUD-002 | Concurrent handlers and plugin instances reserve capacity for one goal | All use one coordinator; valid reservations are saved without lost updates or oversubscription | 2 |
+| `S22` PERSIST-004, PERSIST-008, OWN-002 | Two goals share a project limit or workspace | Coordination covers the shared resource; unrelated model execution need not serialize | 2 |
+| `S23` PERSIST-005, PERSIST-006 | An update throws or is cancelled while waiting | Lock releases after failure; a cancelled waiting mutation never runs | 2 |
+| `S24` PERSIST-002, PERSIST-007, STATE-006 | A read or write fails, a write outcome is unknown, or metadata format is unsupported | No unrecorded dispatch; reject unsupported data without overwrite; reconcile uncertainty | 2 |
+| `S25` PERSIST-009, PERSIST-010, STATE-007, STATE-008 | Reload or stop during update or dispatch; receive a worker report before session termination | No overlapping controller writes or blind relaunch; retain capacity until native execution is reconciled | 2 |
+| `S26` PERSIST-001, PERSIST-003, PERSIST-010, PERSIST-011 | Delete a referenced native session; inspect retention and export across lifecycle events | Report missing references; preserve required history; document observed retention and deletion behavior | 2 |
+
+Routine readiness also requires evidence for the shared coordinator, managed
+storage, reload handover, and interrupted-dispatch recovery.
 
 ## Comparative evaluation
 

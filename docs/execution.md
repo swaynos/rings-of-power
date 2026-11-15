@@ -23,7 +23,7 @@ not decisions themselves.
 
 | Current state | Event | Preconditions | Next state | Recorded evidence |
 |---|---|---|---|---|
-| Queued | Dispatch | Valid assignment, ownership, and reservation | Running | Assignment and dispatch |
+| Queued | Dispatch confirmed | Valid assignment, ownership, reservation, and native session | Running | Dispatch intent and session reference |
 | Running | Valid ready result | Matching active attempt | Ready for verification | Result and references |
 | Ready for verification | Checks pass | Current goal and artifact versions | Verified | Verification record |
 | Ready for verification | Check fails | Check result recorded | Failed | Failed check |
@@ -42,15 +42,36 @@ separate records, not task states.
 
 | Current state | Event | Preconditions | Next state | Recorded evidence |
 |---|---|---|---|---|
-| Queued | Dispatch | Reservation and scope valid | Running | Session and dispatch |
+| Queued | Dispatch confirmed | Reservation, scope, and native session valid | Running | Dispatch intent and session reference |
 | Running | Valid ready result | Identity matches | Ready for verification | Result |
 | Ready for verification | Verification | Checks completed | Verified or Failed | Check outcomes |
-| Queued, Running, or Ready for verification | Blocker, failure, or cancellation | Reason recorded | Blocked, Failed, or Cancelled | Result or reconciliation |
+| Queued, Running, or Ready for verification | Blocker, failure, or cancellation | Reason recorded and active execution reconciled | Blocked, Failed, or Cancelled | Result and reconciliation |
 | Any nonterminal state | Work invalidated | Revision or ownership decision | Superseded | Decision and evidence |
 
 Verified, Blocked, Failed, Cancelled, and Superseded are terminal attempt
 states. A retry or repair uses a new attempt. Cancellation remains pending
 until active execution and uncertain effects are reconciled.
+
+## Dispatch and protected updates
+
+All shared state mutations use the coordinator in
+[persistence](persistence.md#protected-updates). The controller does not hold
+the lock while a model or long-running check executes.
+
+- **STATE-006:** Before a worker starts, the controller MUST save the valid
+  assignment, reservation, ownership, and dispatch intent. It MUST NOT start
+  work when that save fails or its outcome is unknown.
+- **STATE-007:** The controller MUST record the native session relationship.
+  If dispatch is interrupted or its outcome is unknown, it MUST reconcile the
+  session and saved intent before another launch.
+- **STATE-008:** A worker report MUST NOT by itself establish that its session
+  or tool processes have stopped. The controller MUST retain applicable
+  capacity and ownership until execution is reconciled.
+
+The intended dispatch sequence saves the dispatch intent, releases the lock,
+creates or identifies the native session, records its association, and admits
+the assignment. Validate the exact sequence against the pinned runtime.
+Storage and session operations do not form one transaction.
 
 ## Budgets
 
@@ -69,6 +90,11 @@ until active execution and uncertain effects are reconciled.
 After restart, unresolved reservations remain held until usage or a documented
 reconciliation decision resolves them. Do not treat OpenCode step limits as
 complete monetary limits.
+
+For `BUD-002`, the coordinator protects the capacity check and the save of the
+reservation and dispatch decision. This prevents competing updates within
+the supported coordinator scope. It does not establish a hard monetary limit
+or an atomic transaction with a model request.
 
 ## Ownership and integration
 
@@ -102,3 +128,5 @@ If an external outcome remains unknown, record the uncertainty and block the
 affected action. Request human input when the uncertainty exceeds authorized
 scope. A cancellation request is not confirmation that a process has stopped.
 Escalation, Narya, or a blocker report can replace repeated reasoning attempts.
+After reload or restart, reconcile pending dispatches and native sessions
+before accepting new work. Preserve unresolved reservations and ownership.

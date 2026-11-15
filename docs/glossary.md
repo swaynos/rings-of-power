@@ -30,3 +30,11 @@
 | Supersession | Replacement of work that no longer applies to the current goal. |
 | Workspace | A work area assigned to an execution for artifact changes. |
 | Shared resource | A resource whose state can be affected by more than one execution. |
+| Managed plugin storage | Persistent JSON storage provided through OpenCode's supported plugin interface. |
+| Controller | Deterministic code that validates and coordinates orchestration operations. |
+| Async mutex | A mechanism that permits one protected asynchronous operation at a time. |
+| Semaphore | A mechanism that limits concurrent access. One permit provides exclusive access. |
+| Critical section | A protected operation, such as read, validate, and save. |
+| Reconciliation | Comparison of recorded intent with observed execution before the next decision. |
+| Native record | A record managed by OpenCode for its own execution concepts. |
+| Ledger | A logical record of orchestration facts, not a separate database. |

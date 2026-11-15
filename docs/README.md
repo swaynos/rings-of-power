@@ -2,9 +2,12 @@
 
 Read the [architecture](architecture.md), then the
 [contracts](contracts.md) and [execution rules](execution.md). Use
-[runtime](runtime.md) for integration requirements and
+[persistence](persistence.md) for record ownership and update coordination.
+Use [runtime](runtime.md) for integration requirements and
 [verification](verification.md) for acceptance scenarios. The
 [roadmap](roadmap.md) defines implementation stages.
+The [implementation status](implementation-status.md) identifies preview
+features and known gaps.
 
 The [glossary](glossary.md) defines project terms. The
 [writing guide](writing-guide.md) defines the house style. The
@@ -39,7 +42,7 @@ supporting or historical information. None is evidence of implemented behavior.
 | 6. Context discipline | [Architecture](architecture.md#context-and-trust) |
 | 7. Communication standard | [Writing guide](writing-guide.md) |
 | 8. Assignment and result contracts | [Contracts](contracts.md#messages) |
-| 9. Durable state and lifecycle | [Contracts](contracts.md#records), [execution](execution.md#lifecycle) |
+| 9. Durable state and lifecycle | [Contracts](contracts.md#records), [persistence](persistence.md), [execution](execution.md#lifecycle) |
 | 10. Parallel work and verification | [Execution](execution.md#ownership-and-integration), [verification](verification.md) |
 | 11. Cost, retries, and cancellation | [Execution](execution.md#budgets), [execution](execution.md#failure-and-recovery) |
 | 12. OpenCode requirements | [Runtime](runtime.md) |
@@ -49,3 +52,7 @@ supporting or historical information. None is evidence of implemented behavior.
 The maintained documents clarify attempt state, uncertain outcomes, and evidence
 invalidation. These clarifications make the source design testable. They do not
 claim that OpenCode already supplies the required enforcement.
+
+The maintained specification replaces the source document's separate
+transactional-store proposal. It uses OpenCode-managed persistence and local
+update coordination. The preserved source remains unchanged.

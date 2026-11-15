@@ -55,15 +55,22 @@ usage; a worker's estimate is not authoritative.
 - **REC-003:** The harness MUST record verification outcomes, checks, and
   their subjects. It MUST retain failed checks and superseded evidence.
 - **REC-004:** The harness MUST record task dependencies, ownership,
-  reservations, and measured usage with links to their governing task or goal.
+  and reservations with links to their governing task or goal. It MUST link
+  measured usage to native usage records when available.
 - **REC-005:** Event and attempt identifiers MUST be unique. Repeated delivery
   of the same event MUST NOT repeat effects or transitions. A different
   payload with the same identity MUST be recorded as a conflict and MUST NOT
   be applied automatically.
 
-The initial local store is expected to be transactional, such as SQLite.
-Artifacts and large logs can reside separately. The exact schema, digest
-algorithm, and retention policy remain implementation decisions.
+Native session state and orchestration task state are distinct. A worker result
+remains a proposal even when OpenCode stores it. Native records are
+authoritative for the execution facts they contain.
+
+Records reference the applicable OpenCode session and message or tool call,
+project or location, and artifact identity when available. Additional metadata
+identifies its format version. The controller preserves history and makes
+corrections traceable. Generic JSON storage is not inherently immutable.
+See [persistence](persistence.md) for ownership and update rules.
 
 ## Illustrative messages
 

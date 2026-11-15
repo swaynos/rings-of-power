@@ -41,3 +41,5 @@ These are project conventions, not claims about ASD-STE100 vocabulary.
 | When everything is done, make sure the result is good. | Verify the delivered artifact against the current goal revision. |
 | Retry the action if it times out. | If an action times out, inspect its outcome before retrying. |
 | The system handles the problem. | The harness records the failed check. |
+| Serialize mutations in the critical section. | Process protected updates one at a time. |
+| The write failed, so nothing was saved. | The save outcome is unknown. |
