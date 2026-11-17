@@ -1,43 +1,40 @@
 # The Rings of Power
 
-The Rings of Power is a proposed outcome-driven multi-agent system built on
-OpenCode v2. A human directs the One Ring, an orchestration agent that can work
-directly or delegate bounded assignments.
+The Rings of Power is a small OpenCode v2 extension.
+One Ring works directly with native tools. It can use one file-scoped worker
+when delegation helps.
 
-Rings extends OpenCode. It uses native execution records and managed plugin
-storage. The target design does not create a separate Rings database.
+Give One Ring an ordinary task, the permitted files, and required checks.
+It changes the files, checks the final result, and reports what remains.
+There is no self-assignment protocol, goal JSON, or approval ceremony.
+Human acceptance stays separate from delivery.
 
-The central hypothesis is that selective delegation can improve outcomes when
-clear assignments, durable evidence, and controlled coordination justify its
-cost. The project must test that hypothesis against capable single-agent
-baselines.
+Use native Stop. Completed edits and native failure records remain.
+Rings does not automatically replay uncertain work or resume work after reload.
+It uses native sessions, messages, usage, and worker metadata, not a separate
+database.
 
-The Three provide exceptional recovery and reconciliation functions. The Seven
-are specialist resource workshops. The Nine are bounded workers. These names
-do not prescribe agent counts or concurrent worker limits.
+**Status:** Development build, not an accepted release.
+Scripted tests cover an invoice correction, delegation, invalid input, scope,
+and stopping. Real-model usability and token savings remain unproven.
+See [implementation status](docs/implementation-status.md).
 
-**Status:** An uncommitted development preview uses a separate SQLite ledger.
-That preview is superseded by the target design. The OpenCode plugin, dispatch,
-verification enforcement, and recovery integration are not yet implemented.
-Do not use the preview to enforce security or spending limits.
-See the [documentation map](docs/README.md), the
-[architecture](docs/architecture.md), and the [roadmap](docs/roadmap.md).
+## Build and test
 
-## Superseded development preview
-
-The existing preview code requires Node.js 24 or later. This requirement does
-not describe the OpenCode server runtime. The preview has no third-party
-runtime dependencies.
+Development uses Node.js 24 or later and npm. The plugin targets OpenCode
+`2.3.0` and Effect `4.1.0`. Direct checks use native tools and permissions.
+The worker has bounded UTF-8 file tools and no shell.
 
 ```sh
-npm test
+npm ci --ignore-scripts
 npm run check
-node src/cli.js doctor
+npm test
+npm run test:integration
 ```
 
-The ledger supports preliminary goal revisions, assignment reservations,
-session binding, result deduplication, check records, and cancellation requests.
-It is not an OpenCode integration. It does not launch workers, verify evidence
-references, enforce authority, reconcile processes, or provide a hard budget.
-The preview CLI's `status` command reads a goal from that separate database.
-`RINGS_DB` selects its path. These settings do not describe the target design.
+`npm run verify` also checks documentation and writes a source-fingerprinted
+local evidence report under `.artifacts/`.
+Tests use isolated SDK hosts and a local scripted provider, not paid models.
+
+Read the [operator guide](docs/operator-guide.md) before enabling the plugin.
+The [documentation map](docs/README.md) links to scope, evidence, and risks.

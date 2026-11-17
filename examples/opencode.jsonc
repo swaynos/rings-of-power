@@ -1,0 +1,27 @@
+{
+  "$schema": "https://opencode.ai/config.json",
+  // Merge into a test project's configuration. Preserve unrelated settings.
+  "plugins": ["/absolute/path/to/rings-of-power"],
+  "agents": {
+    "rings-one-ring": {
+      "description": "Complete useful work directly. Delegate only when it helps.",
+      "mode": "primary",
+      "model": "openai/gpt-6-astra#high",
+      "permissions": [
+        { "action": "shell", "resource": "*", "effect": "ask" },
+        { "action": "subagent", "resource": "*", "effect": "deny" },
+        { "action": "rings_delegate", "resource": "*", "effect": "ask" }
+      ]
+    },
+    "rings-worker": {
+      "description": "Complete one exact file-scoped task. The owner checks the result.",
+      "mode": "subagent",
+      "model": "openai/gpt-6-luna#max",
+      "permissions": [
+        { "action": "*", "resource": "*", "effect": "deny" },
+        { "action": "rings_read", "resource": "*", "effect": "allow" },
+        { "action": "rings_write", "resource": "*", "effect": "allow" }
+      ]
+    }
+  }
+}
