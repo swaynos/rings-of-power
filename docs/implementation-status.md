@@ -11,9 +11,10 @@ Rings uses native sessions, messages, usage, and worker metadata.
 It has no separate database, reservation protocol, or automatic restart recovery.
 
 The [design intent](../README.md#design-intent-for-agents) defines the Three,
-Seven, Nine, and their work hierarchy as the direction for development.
-Their roles, lifetimes, model policies, and `/goal` integration are not yet
-implemented. Wizard design and conflict-resolution rules remain open.
+Seven, Nine, abstract Wizard tie-breakers, conflict resolution, and their work
+hierarchy as the direction for development.
+These roles, lifetimes, model policies, dispute rules, and `/goal` integration
+are not yet implemented.
 
 ## Future assessment
 

@@ -18,7 +18,7 @@ test("installed package loads through the native OpenCode plugin loader", { time
     ...["plugin", "workspace"].flatMap((name) => [".js", ".d.ts", ".js.map"].map((ext) => `dist/src/${name}${ext}`)),
     "examples/opencode.jsonc", "package.json", "README.md",
     ...["README.md", "operator-guide.md", "implementation-status.md", "dependency-review.md",
-      "writing-guide.md", "work-hierarchy.md"].map((path) => `docs/${path}`),
+      "writing-guide.md", "work-hierarchy.md", "wizards-and-disputes.md"].map((path) => `docs/${path}`),
   ];
   assert.deepEqual(info.files.map((file: { path: string }) => file.path).sort(), expected.sort(),
     "The package must contain only the current runtime, example, and documentation");

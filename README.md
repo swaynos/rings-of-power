@@ -6,8 +6,8 @@ become, and reach for the One Ring to bring it under your will.
 
 But Middle-earth is not empty, and your will is not its only influence.
 The Elven Rings defend what they believe the project must retain.
-Wizards can join either side. Their allegiance need not remain fixed.
-The conditions for changing sides are still an open design question.
+Wizards can join either side to break deadlocks based on evidence.
+Their allegiance shifts only when new evidence or a revised plan invalidates a prior ruling.
 
 **Disagreement becomes an intentional mechanism.**
 
@@ -19,18 +19,18 @@ the project, not to manufacture arguments or reward obstruction.
 
 ## Design intent for agents
 
-**The Three preserve, the Seven own outcomes, and the Nine execute assignments.**
+**The Three preserve, the Seven own outcomes, the Nine execute assignments, and Wizards break deadlocks.**
 
 The architecture remains under exploration:
 
 - **Middle-earth** is the shared project space, not an agent or a task database.
-- **Sauron** is the human who seeks to reshape that space.
+- **Sauron** is the human on the loop who defines what that space should become.
 - **The One Ring** turns the human's intent into action and coordinates delivery.
 - **The Elven Rings (the Three)** protect value, sound reasoning, and cohesion.
 - **The Dwarven Rings (the Seven)** own sub-goals across multiple tasks.
 - **The Rings for Men (the Nine)** execute bounded tasks with fresh context.
-- **Wizards** can support either side. Their motives and switching conditions
-  remain to be defined.
+- **Wizards** form one unnamed, read-only advisor class that breaks deadlocks by
+  choosing the side backed by evidence, keeping human-on-the-loop work moving.
 
 For agents interpreting this design, disagreement is substantive.
 Actors may contest a proposed change, its assumptions, or its consequences.
@@ -142,10 +142,12 @@ and sub-goals.
 as relevant work occurs.
 
 Capability takes priority over cost.
-In the GPT-6 family, the target is **GPT-6 Sol with high or maximum reasoning**.
+All model choices are user-configurable; in the GPT-6 family, the default target
+is **GPT-6 Sol with high or maximum reasoning**.
 Each objection identifies the protected property, evidence, consequence, and
 conditions for resolution.
-Blocking authority and escalation rules remain to be defined.
+Direct resolution comes first; unresolved deadlocks route to
+[Wizard tie-breaking](#wizards-unbiased-tie-breakers).
 
 ### The Nine: fresh builders
 
@@ -162,7 +164,7 @@ Each new assignment starts fresh; investigation and rework stay within the same
 task context.
 
 The model policy balances capability and cost.
-In the GPT-6 family, the target is **GPT-6 Luna with maximum reasoning**.
+In the GPT-6 family, the default target is **GPT-6 Luna with maximum reasoning**.
 
 ### The Seven: durable owners
 
@@ -182,22 +184,90 @@ reassigned.
 
 The Nine complete assignments; the Seven establish that the outcome holds.
 Dwarven independence does not override human instructions.
-The model policy for the Seven remains open.
+The default model policy for the Seven remains open.
+
+### Wizards: unbiased tie-breakers
+
+The harness is designed for human-on-the-loop operation, not constant
+human-in-the-loop approval.
+One Ring is biased toward change, and the Three are biased toward preservation.
+When those fixed mandates collide, a **Wizard** breaks the tie using ground
+truth in Middle-earth so execution continues without burning human attention.
+
+Wizard is one unnamed, abstract, read-only agent class.
+The design avoids named personas (such as Gandalf, who holds Narya) and drops
+configurable wizard counts.
+The harness instantiates a fresh Wizard only on demand when a deadlock occurs;
+uncontested work spends zero Wizard tokens.
+Fresh context per dispute keeps each ruling independent of past plans and past
+objections.
+
+#### Conflict resolution and blocking authority
+
+1. **Direct resolution first:** When an Elven Ring files an objection, One Ring
+   or the owning Dwarf can accept it or satisfy its `resolutionConditions`
+   directly with no Wizard invoked.
+2. **Deadlock trigger:** The harness invokes a fresh Wizard only when One Ring
+   or a Dwarf remains deadlocked with an Elven Ring, or when two or more of the
+   Three disagree on the same change.
+3. **Ground-truth audit:** The Wizard inspects the `/goal`, the proposal, the
+   objection, and actual project files (read-only). It checks whether either
+   side has fallen into its documented failure mode.
+4. **Side selection sets blocking effect and routing:**
+   - **Siding with the human (Sauron):** Lifts the Elven hold so work proceeds
+     within existing permissions. The Wizard sends one brief, unsolicited,
+     non-blocking notice directly to the human, unfiltered by One Ring.
+   - **Siding with Middle-earth:** Imposes a bounded hold on the contested
+     change without interrupting the human. Counsel is logged in session
+     metadata and routed to the Three (to sharpen or reconcile objections), to
+     the owning Dwarf (to revise sub-goal contracts or tasks), and seldomly as a
+     single capped, read-only hazard notice to a builder from the Nine.
+5. **Rare escalation:** The harness pauses for the human only if a Round 2
+   deadlock still blocks the `/goal`, or if resolution requires changing the
+   `/goal` or expanding human-approved scope or permissions.
+
+#### Switching sides and authority limits
+
+Every Wizard ruling MUST name a falsifiable `switchCondition` stating the exact
+file evidence, check result, or plan revision that would flip its side.
+Re-evaluation is capped at two rounds (at most one allegiance switch per
+dispute).
+The harness rejects Round 2 in code unless a concrete `evidence_delta` (new
+check output or file proof) or `plan_delta` (revised plan, scope, or contract)
+exists; prose pushback alone cannot trigger re-evaluation or change a Wizard's
+side.
+Switching sides flips both the blocking effect and advisory channel and records
+the invalidated premise and new evidence.
+
+Allegiance never changes permissions.
+A Wizard remains read-only on either side and cannot edit files, run shell
+commands, or delegate.
+Rare direct contact with a builder from the Nine is capped at one read-only
+advisory per task, requires a cited hazard inside the builder's file scope, and
+cannot instruct the builder to ignore human intent or widen its scope.
+
+All model choices are user-configurable.
+As a default starting point, a Wizard targets **GPT-6 Sol with maximum
+reasoning** or **GPT-6.1 Astra with medium reasoning**.
+
+See the [Wizards and disputes walkthrough](docs/wizards-and-disputes.md) for a
+concrete tie-break, side switch, and bounded Men-builder advisory.
 
 ### Open design decisions
 
-- Wizards await separate design work.
-- Conflict resolution, blocking authority, and escalation need explicit rules.
 - Whether Seven and Nine are literal concurrency limits remains open.
+- The default model policy for the Seven remains open.
 - The Three are three distinct, persistent identities.
+- Runtime contracts and session transport for the Three, Seven, Nine, and
+  Wizards await implementation past the OpenCode `2.*` series.
 
 ## Current implementation
 
 Today, The Rings of Power is a small OpenCode v2 extension.
 One Ring works directly with native tools. It can use one file-scoped worker
-when delegation helps. The Three, Seven, Nine, and wizard allegiances described
-above are not implemented. The goal hierarchy is design intent, not an
-implemented `/goal` integration.
+when delegation helps. The Three, Seven, Nine, Wizard tie-breakers, and
+conflict-resolution rules described above are not implemented. The goal
+hierarchy is design intent, not an implemented `/goal` integration.
 
 Give One Ring an ordinary task, the permitted files, and required checks.
 It changes the files, checks the final result, and reports what remains.
