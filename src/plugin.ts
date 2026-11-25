@@ -40,10 +40,24 @@ export const directInstructions = [
   "Use short, direct sentences.",
 ].join("\n");
 
+export function isSupportedOpenCodeVersion(version: string): boolean {
+  const match = /^v?(\d+)\.(\d+)\.(\d+)(?:-([^+]+))?(?:\+.*)?$/.exec(version.trim());
+  if (match === null) return false;
+  const major = Number(match[1]);
+  const minor = Number(match[2]);
+  const patch = Number(match[3]);
+  const prerelease = match[4];
+  if (major !== 2) return major > 2;
+  if (minor !== 3) return minor > 3;
+  return patch > 0 || prerelease === undefined;
+}
+
 export const buildPlugin = () => Plugin.define({
   id: "rings-of-power",
   effect: (ctx) => Effect.gen(function*() {
-    if (ctx.app.version !== "2.3.0") throw new Error(`Unsupported OpenCode ${ctx.app.version}; tested contract is 2.3.0`);
+    if (!isSupportedOpenCodeVersion(ctx.app.version)) {
+      throw new Error(`Unsupported OpenCode ${ctx.app.version}; requires OpenCode >=2.3.0`);
+    }
     const workspace = new Workspace(ctx.location.directory);
     let delegating = false;
     const worker = (session: Session.Info) => decodeWorker(session.metadata?.ringsWorker);
@@ -108,7 +122,7 @@ export const buildPlugin = () => Plugin.define({
     });
 
     yield* ctx.command.transform((editor) => editor.add({
-      name: "rings-doctor", description: "Show the simple workflow and runtime pin. No model request.",
+      name: "rings-doctor", description: "Show the simple workflow and runtime OpenCode version. No model request.",
       execute: ({ sessionID }) => ctx.session.synthetic({
         sessionID, resume: false,
         text: JSON.stringify({ plugin: "0.1.0", opencode: ctx.app.version, workflow: "direct",

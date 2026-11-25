@@ -5,7 +5,7 @@ Start in a test project. Keep credentials outside it.
 
 ## Install
 
-Use Node.js 24 or later. The tested OpenCode contract is `2.3.0`.
+Use Node.js 24 or later and OpenCode `>=2.3.0`. Automated tests run against the `2.3.0` SDK.
 
 ```sh
 npm ci --ignore-scripts
@@ -26,7 +26,7 @@ Select **rings-one-ring**. This does not change the default Build agent.
 The example worker is Luna:max. Selecting a model is not permission to run
 paid experiments. Normal use starts billable model requests.
 
-`/rings-doctor` reports the simple workflow and version pin without a model
+`/rings-doctor` reports the simple workflow and runtime OpenCode version without a model
 request. Some clients leave its notice in the native inbox until the next turn.
 
 ## Work

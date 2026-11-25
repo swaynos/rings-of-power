@@ -287,7 +287,8 @@ See [implementation status](docs/implementation-status.md).
 ## Build and test
 
 Development uses Node.js 24 or later and npm. The plugin targets OpenCode
-`2.3.0` and Effect `4.1.0`. Direct checks use native tools and permissions.
+`>=2.3.0` (tested against the `2.3.0` SDK and Effect `4.1.0`). Direct checks use
+native tools and permissions.
 The worker has bounded UTF-8 file tools and no shell.
 
 ```sh

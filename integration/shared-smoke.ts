@@ -3,6 +3,7 @@ import { join, resolve } from "node:path";
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
 import assert from "node:assert/strict";
+import { isSupportedOpenCodeVersion } from "../src/plugin.js";
 
 const execute = promisify(execFile);
 const directory = await mkdtemp("/tmp/opencode/rings-shared-smoke-");
@@ -30,11 +31,16 @@ assert.equal(status?.state.status, "active", "Plugin did not become active");
 const { data: session } = await api("post", "/api/session", { title: "Rings no-model smoke", location: { directory } });
 await api("post", `/api/session/${session.id}/command`, { name: "rings-doctor", text: "" });
 const inbox = await api("get", `/api/session/${session.id}/inbox`);
+let detectedVersion: string | undefined;
 function findDoctor(value: unknown): boolean {
   if (typeof value === "string") {
     try {
       const data = JSON.parse(value);
-      return data.plugin === "0.1.0" && data.opencode === "2.3.0" && data.workflow === "direct";
+      if (data.plugin === "0.1.0" && typeof data.opencode === "string" && isSupportedOpenCodeVersion(data.opencode) && data.workflow === "direct") {
+        detectedVersion = data.opencode;
+        return true;
+      }
+      return false;
     } catch { return false; }
   }
   if (Array.isArray(value)) return value.some(findDoctor);
@@ -44,5 +50,5 @@ function findDoctor(value: unknown): boolean {
 assert.ok(findDoctor(inbox), "Doctor notice not found in native inbox");
 console.log(JSON.stringify({
   passed: true, directory, session: session.id, plugin: status.state.status,
-  opencode: "2.3.0", modelRequests: 0, serverRestarted: false,
+  opencode: detectedVersion, modelRequests: 0, serverRestarted: false,
 }, null, 2));

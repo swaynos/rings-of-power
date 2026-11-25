@@ -65,7 +65,7 @@ if (process.argv.includes("--shared-smoke")) {
 const passed = results.every((r) => r.passed === true);
 const report = {
   version: 1, at: new Date().toISOString(), sourceDigest, hashes,
-  environment: { platform: process.platform, architecture: process.arch, node: process.version, opencodeContract: "2.3.0", effect: "4.1.0" },
+  environment: { platform: process.platform, architecture: process.arch, node: process.version, opencodeContract: ">=2.3.0", effect: "4.1.0" },
   documentation: { passed: true },
   passed, results,
   releaseAccepted: false,

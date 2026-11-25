@@ -32,7 +32,7 @@ test("installed package loads through the native OpenCode plugin loader", { time
     { ".": "./dist/src/plugin.js" });
   await Effect.runPromise(Effect.scoped(Effect.gen(function*(): Effect.fn.Return<void, unknown, Scope.Scope> {
     const host = yield* OpenCode.create<never>({
-      app: { version: "2.3.0" }, database: { path: join(root, "opencode.db") },
+      app: { version: "2.4.1" }, database: { path: join(root, "opencode.db") },
       config: { directory: config, project: false, claude: false, content: JSON.stringify({ plugins: [installed] }) },
       models: { fetch: false, snapshot: false }, fs: { filewatcher: false, fff: false },
     });
