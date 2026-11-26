@@ -1,0 +1,92 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  schedule:
+    # Weekly health check (Mondays 09:00 UTC)
+    - cron: "0 9 * * 1"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  verify:
+    name: Verify (Pinned OpenCode)
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js 24
+        uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Run full verification suite
+        run: npm run verify
+
+  opencode-latest:
+    name: Verify (Latest OpenCode 2.x)
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js 24
+        uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+
+      - name: Install base dependencies
+        run: npm ci
+
+      - name: Resolve latest OpenCode 2.x version
+        id: opencode
+        run: |
+          VERSION=$(node -e '
+            const { execFileSync } = require("node:child_process");
+            const raw = JSON.parse(execFileSync("npm", ["view", "@opencode/cli@^2", "version", "--json"], { encoding: "utf8" }));
+            const list = Array.isArray(raw) ? raw : [raw];
+            console.log(list.at(-1));
+          ')
+          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
+          echo "Resolved OpenCode 2.x version: $VERSION"
+
+      - name: Install latest OpenCode 2.x SDK and CLI
+        run: |
+          npm install --no-save \
+            "@opencode/plugin@${{ steps.opencode.outputs.version }}" \
+            "@opencode/schema@${{ steps.opencode.outputs.version }}" \
+            "@opencode/sdk@${{ steps.opencode.outputs.version }}"
+          npm install -g "@opencode/cli@${{ steps.opencode.outputs.version }}"
+          opencode --version
+
+      - name: Verify against latest OpenCode 2.x SDK
+        run: npm run verify
+
+      - name: Deploy OpenCode 2.x server and run live smoke test
+        run: |
+          opencode service start
+          opencode service status
+          npm run test:shared-smoke
+
+      - name: Stop OpenCode server
+        if: always()
+        run: opencode service stop || true
