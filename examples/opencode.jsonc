@@ -2,6 +2,9 @@
   "$schema": "https://opencode.ai/config.json",
   // Merge with existing settings. Do not replace your permissions or default agent.
   "plugins": ["/absolute/path/to/rings-of-power"],
+  "experimental": {
+    "subagent_depth": 2
+  },
   "agents": {
     "ash-nazg": {
       "description": "Complete the objective. Build, investigate, and coordinate as needed.",

@@ -16,8 +16,7 @@ test("installed package loads through the native OpenCode plugin loader", { time
   const packed = await execute("npm", ["pack", "--json", "--pack-destination", root], { cwd: process.cwd(), timeout: 30000 });
   const info = JSON.parse(packed.stdout)[0];
   const expected = [
-    ...["plugin", "contracts", "runtime", "compatibility", "coordination", "assignments"]
-      .flatMap((name) => [".js", ".d.ts", ".js.map"].map((ext) => `dist/src/${name}${ext}`)),
+    ...[".js", ".d.ts", ".js.map"].map((ext) => `dist/src/plugin${ext}`),
     "examples/opencode.jsonc", "examples/coordination.jsonc", "package.json", "README.md",
     ...[["invoice", "invoice"], ["exports", "export"], ["sync", "sync"]]
       .flatMap(([directory, module]) => ["PROJECT.md", `${module}.mjs`, `${module}.test.mjs`]

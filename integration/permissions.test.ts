@@ -10,11 +10,11 @@ import { join } from "node:path";
 import { fixture, model, ownerAgent, response, broken, fixed } from "./fixture.js";
 
 for (const decision of ["once", "reject", "feedback", "stop", "deny"] as const) {
-  test(`user-configured delegation permission: ${decision}`, { timeout: 30000 }, async () => {
+  test(`user-configured subagent permission on rings_review: ${decision}`, { timeout: 30000 }, async () => {
     let requests = 0;
     const f = await fixture(async () => response(++requests, requests === 1
-      ? { name: "rings_delegate", arguments: { task: "Investigate the invoice" } } : undefined), {
-      permissions: [{ action: "rings_delegate", resource: "rings-worker", effect: decision === "deny" ? "deny" : "ask" }],
+      ? { name: "rings_review", arguments: { prompt: "Check invoice assumptions", perspective: "vilya" } } : undefined), {
+      permissions: [{ action: "subagent", resource: "rings-vilya", effect: decision === "deny" ? "deny" : "ask" }],
     });
     await Effect.runPromise(Effect.scoped(Effect.gen(function*(): Effect.fn.Return<void, unknown, Scope.Scope> {
       const host = yield* f.host;
@@ -27,59 +27,34 @@ for (const decision of ["once", "reject", "feedback", "stop", "deny"] as const) 
         if (event.type !== "permission.asked") return;
         approvals++;
         const sessions = yield* host.session.list({ directory: AbsolutePath.make(f.directory) });
-        assert.equal(sessions.data.filter((session: Session.Info) => session.metadata?.ringsAssignment).length, 0);
+        assert.equal(sessions.data.filter((session: Session.Info) => session.parentID === owner.id).length, 0);
         if (decision === "stop") yield* host.session.interrupt({ sessionID: owner.id, resume: false });
         else yield* host.permission.reply({ sessionID: owner.id, requestID: event.data.id,
           decision: decision === "once" ? "once" : "reject",
-          ...decision === "feedback" ? { message: "Keep this task local" } : {} });
+          ...decision === "feedback" ? { message: "Skip review for this fix" } : {} });
       })), Effect.forkScoped);
       yield* Deferred.await(ready).pipe(Effect.timeout("5 seconds"));
-      yield* host.session.prompt({ sessionID: owner.id, text: "Investigate." });
+      yield* host.session.prompt({ sessionID: owner.id, text: "Review." });
       yield* host.session.wait({ sessionID: owner.id }).pipe(Effect.timeout("10 seconds"));
       const sessions = yield* host.session.list({ directory: AbsolutePath.make(f.directory) });
-      const children = sessions.data.filter((session: Session.Info) => session.metadata?.ringsAssignment);
+      const children = sessions.data.filter((session: Session.Info) => session.parentID === owner.id);
       assert.equal(children.length, decision === "once" ? 1 : 0);
       for (const child of children) yield* host.session.wait({ sessionID: child.id }).pipe(Effect.timeout("5 seconds"));
       assert.equal(approvals, decision === "deny" ? 0 : 1);
-      if (decision === "feedback") assert.match(JSON.stringify(yield* host.session.context({ sessionID: owner.id })), /Keep this task local/);
+      if (decision === "feedback") assert.match(JSON.stringify(yield* host.session.context({ sessionID: owner.id })), /Skip review for this fix/);
       if (decision === "stop") assert.equal(requests, 1);
     })));
   });
 }
 
-test("worker inherits caller session restrictions without pre-approved file lists", { timeout: 30000 }, async () => {
-  let requests = 0; let ownerStep = 0; let workerStep = 0;
-  const rules = [{ action: "edit", resource: "*invoice.mjs", effect: "deny" as const }];
-  const f = await fixture(async (body) => {
-    const worker = JSON.stringify(body).includes("Complete the assignment. Discover files");
-    const step = worker ? ++workerStep : ++ownerStep;
-    return response(++requests, step !== 1 ? undefined : worker
-      ? { name: "write", arguments: { path: "invoice.mjs", content: fixed } }
-      : { name: "rings_delegate", arguments: { task: "Attempt an edit." } });
-  });
-  await Effect.runPromise(Effect.scoped(Effect.gen(function*(): Effect.fn.Return<void, unknown, Scope.Scope> {
-    const host = yield* f.host;
-    const owner = yield* host.session.create({ agent: ownerAgent, model, permissions: rules,
-      location: Location.Ref.make({ directory: AbsolutePath.make(f.directory) }) });
-    yield* host.session.prompt({ sessionID: owner.id, text: "Try the delegated edit." });
-    yield* host.session.wait({ sessionID: owner.id }).pipe(Effect.timeout("5 seconds"));
-    const sessions = yield* host.session.list({ directory: AbsolutePath.make(f.directory) });
-    const child = sessions.data.find((session: Session.Info) => session.metadata?.ringsAssignment);
-    assert.ok(child);
-    yield* host.session.wait({ sessionID: child.id }).pipe(Effect.timeout("5 seconds"));
-    assert.equal(yield* Effect.promise(() => readFile(join(f.directory, "invoice.mjs"), "utf8")), broken);
-    assert.match(JSON.stringify(yield* host.session.context({ sessionID: child.id })), /denied|deny|permission/i);
-  })));
-});
-
-test("a worker-specific user deny is not overwritten by its caller's broad permissions", { timeout: 30000 }, async () => {
+test("a worker-specific user deny is enforced during native subagent execution", { timeout: 30000 }, async () => {
   let requests = 0; let ownerStep = 0; let workerStep = 0;
   const f = await fixture(async (body) => {
     const worker = JSON.stringify(body).includes("Complete the assignment. Discover files");
     const step = worker ? ++workerStep : ++ownerStep;
     return response(++requests, step !== 1 ? undefined : worker
       ? { name: "write", arguments: { path: "invoice.mjs", content: fixed } }
-      : { name: "rings_delegate", arguments: { task: "Attempt an edit." } });
+      : { name: "subagent", arguments: { agent: "rings-worker", description: "Edit invoice", prompt: "Attempt an edit." } });
   }, { workerPermissions: [{ action: "edit", resource: "*invoice.mjs", effect: "deny" }] });
   await Effect.runPromise(Effect.scoped(Effect.gen(function*(): Effect.fn.Return<void, unknown, Scope.Scope> {
     const host = yield* f.host;
@@ -88,7 +63,7 @@ test("a worker-specific user deny is not overwritten by its caller's broad permi
     yield* host.session.prompt({ sessionID: owner.id, text: "Try the worker." });
     yield* host.session.wait({ sessionID: owner.id }).pipe(Effect.timeout("5 seconds"));
     const sessions = yield* host.session.list({ directory: AbsolutePath.make(f.directory) });
-    const child = sessions.data.find((session: Session.Info) => session.metadata?.ringsAssignment);
+    const child = sessions.data.find((session: Session.Info) => session.parentID === owner.id);
     assert.ok(child);
     yield* host.session.wait({ sessionID: child.id }).pipe(Effect.timeout("5 seconds"));
     assert.equal(yield* Effect.promise(() => readFile(join(f.directory, "invoice.mjs"), "utf8")), broken);

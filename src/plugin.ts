@@ -1,30 +1,65 @@
-import { Effect } from "effect";
-import { Agent, Plugin } from "@opencode/plugin/effect";
-import { compatibility, isSupportedOpenCodeVersion } from "./compatibility.js";
-import { primaryAgent, roleAgents } from "./contracts.js";
-import { setupAssignments } from "./assignments.js";
-import { setupCoordination } from "./coordination.js";
+import { Cause, Effect, Schema, Semaphore, Stream } from "effect";
+import { Agent, Plugin, Tool } from "@opencode/plugin/effect";
+import { Session } from "@opencode/schema/session";
 
-export { Delegation, validateDelegation } from "./contracts.js";
-export { isSupportedOpenCodeVersion } from "./compatibility.js";
+export const compatibility = {
+  minimum: "2.3.0",
+  tested: "2.3.0",
+  effect: "4.1.0",
+} as const;
+
+export function isSupportedOpenCodeVersion(version: string): boolean {
+  const match = /^v?(\d+)\.(\d+)\.(\d+)(?:-([^+]+))?(?:\+.*)?$/.exec(version.trim());
+  if (match === null) return false;
+  const major = Number(match[1]);
+  const minor = Number(match[2]);
+  const patch = Number(match[3]);
+  if (major !== 2) return major > 2;
+  if (minor !== 3) return minor > 3;
+  return patch > 0 || match[4] === undefined;
+}
+
+export const primaryAgent = "ash-nazg";
+export const roleAgents = [
+  "rings-worker",
+  "rings-owner",
+  "rings-nenya",
+  "rings-vilya",
+  "rings-narya",
+  "rings-wizard",
+] as const;
+export const ringsAgents: readonly string[] = [primaryAgent, ...roleAgents];
 
 export const directInstructions = [
   "You are Ash nazg. Complete the user's objective with full Build capabilities.",
   "Choose direct work or delegation based on what fits the task; run independent work in parallel.",
-  "Roles (delegate via tools.rings or subagent ID): rings-worker (bounded task builder), rings-owner (multi-task sub-goal owner), rings-nenya (essential value), rings-vilya (reasoning and assumptions), rings-narya (cohesion), rings-wizard (evidence-based tie-breaker for concrete disputes).",
-  "Pass clear objectives, constraints, and relevant context in assignments; treat plans, file lists, and checks as revisable working notes.",
-  "Use reviews selectively when competing tradeoffs or risky assumptions warrant scrutiny, and invoke a Wizard only for concrete deadlocks.",
-  "Join background assignments before claiming their results, verify integrated behavior proportionally, and report unfinished work plainly.",
+  "Delegate with native `subagent`: `rings-worker` for fresh bounded tasks, `rings-owner` for multi-task sub-goal outcomes, and `rings-wizard` for fresh evidence-based dispute tie-breakers (pass `sessionID` to continue an owner or request builder rework).",
+  "Consult persistent Elven reviewers with `tools.rings.review` (`nenya` for essential value, `vilya` for reasoning and assumptions, `narya` for cohesion) selectively when tradeoffs or assumptions warrant scrutiny.",
+  "Pass clear plain-text objectives, constraints, and relevant context in each prompt; Wizards start fresh without prior plans or debate.",
+  "Wait for background subagents before claiming their results, verify integrated behavior proportionally, and report unfinished work plainly.",
 ].join("\n");
 
 const roleInstructions: Record<(typeof roleAgents)[number], string> = {
   "rings-worker": "Complete the assignment. Discover files, adapt your approach within the objective, run relevant checks, and report changed files, evidence, and any blockers.",
-  "rings-owner": "Own the sub-goal outcome end-to-end. Investigate, build, delegate bounded tasks, integrate, and verify that the combined result holds.",
+  "rings-owner": "Own the sub-goal outcome end-to-end. Investigate, build, delegate bounded tasks to `rings-worker` via `subagent` (pass `sessionID` for rework), integrate, and verify that the combined result holds.",
   "rings-nenya": "You are Nenya: protect essential value, simplicity, and core qualities over clutter. Cite concrete evidence, consequences, and a practical resolution.",
   "rings-vilya": "You are Vilya: test the reasoning, hidden assumptions, and failure modes against the objective. Cite concrete evidence, counterexamples, and a practical resolution.",
   "rings-narya": "You are Narya: protect project cohesion, clear boundaries, and comprehensibility. Cite concrete evidence, consequences, and a practical resolution.",
   "rings-wizard": "Investigate the concrete dispute independently against ground truth in the codebase. Recommend the side backed by evidence and state what new evidence would change it.",
 };
+
+export const asToolError = <A, R>(effect: Effect.Effect<A, unknown, R>) => effect.pipe(
+  Effect.catchCause((cause) => {
+    if (Cause.hasInterrupts(cause)) return Effect.interrupt;
+    const error = Cause.squash(cause);
+    if (Cause.hasDies(cause) && !(error instanceof Tool.Error)
+      && !(error instanceof Error && !("_tag" in error))) return Effect.die(error);
+    return Effect.fail(error instanceof Tool.Error ? error : new Tool.Error({ message: String(error) }));
+  }),
+);
+
+const Perspectives = Schema.Literals(["nenya", "vilya", "narya"]);
+const NonEmptyText = Schema.String.check(Schema.isPattern(/\S/));
 
 export const buildPlugin = () => Plugin.define({
   id: "rings-of-power",
@@ -33,8 +68,60 @@ export const buildPlugin = () => Plugin.define({
     if (ctx.app.version !== compatibility.tested) yield* Effect.logWarning("Untested OpenCode contract", {
       runtime: ctx.app.version, tested: compatibility.tested,
     });
-    yield* setupAssignments(ctx);
-    yield* setupCoordination(ctx);
+
+    const scope = yield* Effect.scope;
+    const reviewerGates = new Map<string, Semaphore.Semaphore>();
+
+    const listSessions = () => Effect.gen(function*() {
+      const sessions: Session.Info[] = [];
+      let cursor: Session.ListCursor | undefined;
+      do {
+        const page = yield* ctx.session.list(cursor ? { cursor } : { directory: ctx.location.directory, limit: 100 });
+        sessions.push(...page.data);
+        cursor = page.cursor.next;
+      } while (cursor);
+      return sessions;
+    });
+
+    const setStopped = (sessionID: Session.ID, stopped: boolean) => Effect.gen(function*() {
+      const session = yield* ctx.session.get({ sessionID });
+      yield* ctx.session.update({ sessionID, metadata: { ...session.metadata, ringsControl: { stopped } } });
+    });
+
+    const isStopped = (session: Session.Info) =>
+      (session.metadata?.ringsControl as { stopped?: boolean } | undefined)?.stopped === true;
+
+    const isManaged = (session: Session.Info) =>
+      ringsAgents.includes(session.agent ?? "") || !!session.metadata?.ringsControl;
+
+    const inWorkflow = (session: Session.Info) => Effect.gen(function*() {
+      let current = session;
+      const visited = new Set<string>();
+      while (!visited.has(current.id)) {
+        visited.add(current.id);
+        if (isManaged(current)) return true;
+        if (!current.parentID) return false;
+        current = yield* ctx.session.get({ sessionID: current.parentID });
+      }
+      return false;
+    });
+
+    const stopTree = (sessionID: Session.ID): Effect.Effect<void, unknown> => Effect.gen(function*() {
+      yield* setStopped(sessionID, true);
+      const sessions = yield* listSessions();
+      const visited = new Set<string>([sessionID]);
+      const descend = (owner: Session.ID): Effect.Effect<void, unknown> => Effect.gen(function*() {
+        for (const child of sessions.filter((s) => s.parentID === owner)) {
+          if (visited.has(child.id)) continue;
+          visited.add(child.id);
+          yield* setStopped(child.id, true);
+          yield* ctx.session.interrupt({ sessionID: child.id, resume: false });
+          yield* descend(child.id);
+        }
+      });
+      yield* descend(sessionID);
+    });
+
     yield* ctx.agent.transform((editor) => {
       editor.update(primaryAgent, (agent) => {
         agent.name = Agent.Name.make("Ash nazg");
@@ -48,30 +135,104 @@ export const buildPlugin = () => Plugin.define({
         });
       }
     });
-    yield* ctx.session.hook("context", (event) => Effect.sync(() => {
+
+    yield* ctx.session.hook("prompt", (event) => Effect.gen(function*() {
+      if (yield* inWorkflow(yield* ctx.session.get({ sessionID: event.sessionID }))) yield* setStopped(event.sessionID, false);
+    }).pipe(Effect.orDie));
+
+    yield* ctx.session.hook("context", (event) => Effect.gen(function*() {
+      if (isStopped(yield* ctx.session.get({ sessionID: Session.ID.make(event.sessionID) }))) return yield* Effect.interrupt;
       if (event.agent === primaryAgent) event.system.push({ type: "text", text: directInstructions });
       const roleInstruction = roleInstructions[event.agent as (typeof roleAgents)[number]];
       if (roleInstruction) event.system.push({ type: "text", text: roleInstruction });
-    }));
-    yield* ctx.command.transform((editor) => editor.add({
-      name: "rings-doctor",
-      description: "Report capabilities, runtime version, and known limits without a model request.",
-      execute: ({ sessionID }) => ctx.session.synthetic({
-        sessionID,
-        resume: false,
-        text: JSON.stringify({
-          plugin: "0.1.0",
-          opencode: ctx.app.version,
-          workflow: "open-ended",
-          compatibility,
-          primaryAgent,
-          nativeTools: true,
-          nativeSubagents: true,
-          reviews: "advisory",
-          persistence: "native sessions",
+    }).pipe(Effect.orDie));
+
+    yield* ctx.event.subscribe({ types: ["session.execution.interrupted"] }).pipe(
+      Stream.runForEach((event) => Effect.gen(function*() {
+        const session = yield* ctx.session.get({ sessionID: event.data.sessionID });
+        if (isManaged(session) && !isStopped(session)) yield* stopTree(event.data.sessionID);
+      }).pipe(
+        Effect.catchCause((cause) => Effect.logWarning("Stop propagation failed", { cause: String(cause) })),
+      )),
+      Effect.forkIn(scope),
+    );
+
+    yield* ctx.tool.transform((editor) => {
+      editor.namespace({ name: "rings", description: "Persistent Elven advisory reviews." });
+      editor.add({
+        name: "review",
+        description: "Ask Nenya, Vilya, or Narya for advisory review, reusing that perspective's session for this controller.",
+        input: Schema.Struct({
+          prompt: NonEmptyText,
+          perspective: Schema.optionalKey(Perspectives),
         }),
-      }).pipe(Effect.asVoid),
-    }));
+        options: { namespace: "rings", codemode: true, pinned: true },
+        execute: ({ prompt, perspective = "nenya" }, context) => {
+          const key = `${context.sessionID}/${perspective}`;
+          let gate = reviewerGates.get(key);
+          if (!gate) reviewerGates.set(key, gate = Semaphore.makeUnsafe(1));
+          return asToolError(Effect.gen(function*() {
+            const owner = yield* ctx.session.get({ sessionID: context.sessionID });
+            if (isStopped(owner)) return yield* Effect.interrupt;
+            const agent = Agent.ID.make(`rings-${perspective}`);
+            yield* ctx.permission.assert({
+              sessionID: context.sessionID,
+              agent: context.agent,
+              action: "subagent",
+              resources: [agent],
+              save: [agent],
+              source: { type: "tool", messageID: context.messageID, id: context.id },
+            });
+            const profile = yield* ctx.agent.get({ agentID: agent });
+            const existing = (yield* listSessions()).find((s) => s.parentID === owner.id && s.agent === agent);
+            const session = existing ?? (yield* ctx.session.create({
+              title: `${perspective}: ${prompt.slice(0, 80)}`,
+              parentID: owner.id,
+              agent,
+              location: ctx.location,
+              ...(profile.data.model ? {} : { model: owner.model }),
+              ...(owner.permissions?.length ? { permissions: owner.permissions } : {}),
+            }));
+            yield* setStopped(session.id, false);
+            yield* context.progress({ sessionID: session.id, owner: owner.id });
+            yield* ctx.session.prompt({ sessionID: session.id, text: prompt });
+            return { content: JSON.stringify({ sessionID: session.id, agent, status: "running" }) };
+          }).pipe(gate.withPermit));
+        },
+      });
+    });
+
+    yield* ctx.command.transform((editor) => {
+      editor.add({
+        name: "rings-stop",
+        description: "Stop this workflow and its descendants, including when this controller is idle.",
+        execute: ({ sessionID }) => stopTree(sessionID).pipe(
+          Effect.andThen(ctx.session.interrupt({ sessionID, resume: false })),
+          Effect.asVoid,
+          Effect.orDie,
+        ),
+      });
+      editor.add({
+        name: "rings-doctor",
+        description: "Report plugin capabilities and runtime version without a model request.",
+        execute: ({ sessionID }) => ctx.session.synthetic({
+          sessionID,
+          resume: false,
+          text: JSON.stringify({
+            plugin: "0.1.0",
+            opencode: ctx.app.version,
+            workflow: "open-ended",
+            compatibility,
+            primaryAgent,
+            nativeTools: true,
+            nativeSubagents: true,
+            reviews: "advisory",
+            persistence: "native sessions",
+          }),
+        }).pipe(Effect.asVoid),
+      });
+    });
   }).pipe(Effect.orDie),
 });
+
 export default buildPlugin();

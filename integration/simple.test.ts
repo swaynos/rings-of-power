@@ -8,7 +8,7 @@ import type { Session } from "@opencode/schema/session";
 import { Location } from "@opencode/schema/location";
 import { AbsolutePath } from "@opencode/schema/schema";
 import { fixture, model, ownerAgent, response, fixed } from "./fixture.js";
-import { roleAgents } from "../src/contracts.js";
+import { roleAgents } from "../src/plugin.js";
 
 const location = (directory: string) => Location.Ref.make({ directory: AbsolutePath.make(directory) });
 export const isWorker = (body: unknown) => JSON.stringify(body).includes("Complete the assignment. Discover files");
@@ -28,25 +28,6 @@ test("only Ash nazg is human-selectable; hidden internal profiles still resolve 
       assert.equal(agent.data.hidden, true);
       assert.equal(agent.data.mode, "subagent");
     }
-  })));
-});
-
-test("native delegation can launch a hidden Rings worker", { timeout: 30000 }, async () => {
-  let requests = 0; let ownerStep = 0;
-  const f = await fixture(async (body) => response(++requests,
-    !isWorker(body) && ++ownerStep === 1 ? { name: "subagent", arguments: {
-      agent: "rings-worker", description: "Hidden worker regression", prompt: "Inspect the assignment without edits.",
-    } } : undefined));
-  await Effect.runPromise(Effect.scoped(Effect.gen(function*(): Effect.fn.Return<void, unknown, Scope.Scope> {
-    const host = yield* f.host;
-    const owner = yield* host.session.create({ agent: ownerAgent, model, location: location(f.directory) });
-    yield* host.session.prompt({ sessionID: owner.id, text: "Use the internal worker." });
-    yield* host.session.wait({ sessionID: owner.id }).pipe(Effect.timeout("5 seconds"));
-    const sessions = yield* host.session.list({ directory: AbsolutePath.make(f.directory) });
-    const child = sessions.data.find((session: Session.Info) => session.parentID === owner.id && session.agent === "rings-worker");
-    assert.ok(child);
-    yield* host.session.wait({ sessionID: child.id }).pipe(Effect.timeout("5 seconds"));
-    assert.equal((yield* host.session.get({ sessionID: child.id })).outcome, "succeeded");
   })));
 });
 
@@ -73,10 +54,12 @@ test("Ash nazg and Build retain the same native tool catalog", { timeout: 30000 
   })));
 });
 
-test("builder discovers, changes a file outside its working list, tests, and accepts rework", { timeout: 60000 }, async () => {
-  let requests = 0; let workerStep = 0; let childID = "";
+test("builder spawned via native subagent discovers files, runs checks, and accepts plain-text rework", { timeout: 60000 }, async () => {
+  let requests = 0; let workerStep = 0;
   const actions: Array<{ name: string; arguments: unknown }> = [
-    { name: "rings_delegate", arguments: { task: "Correct invoice and verify it.", files: ["initial-guess.txt"] } },
+    { name: "subagent", arguments: {
+      agent: "rings-worker", description: "Fix invoice", prompt: "Correct invoice and verify it.",
+    } },
   ];
   const f = await fixture(async (body) => {
     let call;
@@ -99,25 +82,25 @@ test("builder discovers, changes a file outside its working list, tests, and acc
     yield* host.session.prompt({ sessionID: owner.id, text: "Fix the invoice. Find all files needed." });
     yield* host.session.wait({ sessionID: owner.id }).pipe(Effect.timeout("5 seconds"));
     const sessions = yield* host.session.list({ directory: AbsolutePath.make(f.directory) });
-    const child = sessions.data.find((session: Session.Info) => session.metadata?.ringsAssignment);
+    const child = sessions.data.find((session: Session.Info) => session.parentID === owner.id && session.agent === "rings-worker");
     assert.ok(child);
-    childID = child.id;
-    actions.push({ name: "rings_wait", arguments: { sessionID: childID } });
-    yield* host.session.prompt({ sessionID: owner.id, text: "Join your assignment." });
-    yield* host.session.wait({ sessionID: owner.id }).pipe(Effect.timeout("15 seconds"));
+    yield* host.session.wait({ sessionID: child.id }).pipe(Effect.timeout("15 seconds"));
+    yield* host.session.wait({ sessionID: owner.id }).pipe(Effect.timeout("5 seconds"));
     assert.equal(yield* Effect.promise(() => readFile(join(f.directory, "invoice.mjs"), "utf8")), fixed);
     assert.equal(yield* Effect.promise(() => readFile(join(f.directory, "discovered.txt"), "utf8")), "New implementation file\n");
     const history = JSON.stringify(yield* host.session.context({ sessionID: child.id }));
     assert.match(history, /# pass 1/);
-    actions.push({ name: "rings_delegate", arguments: { task: "Add the rework note.", sessionID: childID } });
+    assert.doesNotMatch(history, /\{"task":/);
+    actions.push({ name: "subagent", arguments: {
+      agent: "rings-worker", description: "Rework note", prompt: "Add the rework note.", sessionID: child.id,
+    } });
     yield* host.session.prompt({ sessionID: owner.id, text: "Request rework in the same worker." });
     yield* host.session.wait({ sessionID: owner.id }).pipe(Effect.timeout("5 seconds"));
-    actions.push({ name: "rings_wait", arguments: { sessionID: childID } });
-    yield* host.session.prompt({ sessionID: owner.id, text: "Join rework." });
-    yield* host.session.wait({ sessionID: owner.id }).pipe(Effect.timeout("10 seconds"));
+    yield* host.session.wait({ sessionID: child.id }).pipe(Effect.timeout("10 seconds"));
+    yield* host.session.wait({ sessionID: owner.id }).pipe(Effect.timeout("5 seconds"));
     assert.equal(yield* Effect.promise(() => readFile(join(f.directory, "rework.txt"), "utf8")), "Retained investigation context\n");
     const all = yield* host.session.list({ directory: AbsolutePath.make(f.directory) });
-    assert.equal(all.data.filter((session: Session.Info) => session.metadata?.ringsAssignment).length, 1);
+    assert.equal(all.data.filter((session: Session.Info) => session.agent === "rings-worker").length, 1);
   })));
 });
 

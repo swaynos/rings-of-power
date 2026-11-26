@@ -1,6 +1,6 @@
 {
   "name": "rings-of-power",
-  "version": "0.2.0",
+  "version": "0.1.0",
   "private": true,
   "type": "module",
   "description": "Ash nazg: open-ended building and coordination for OpenCode >=2.3.0",
@@ -9,11 +9,6 @@
   },
   "files": [
     "dist/src/plugin.*",
-    "dist/src/contracts.*",
-    "dist/src/runtime.*",
-    "dist/src/compatibility.*",
-    "dist/src/coordination.*",
-    "dist/src/assignments.*",
     "examples/opencode.jsonc",
     "examples/coordination.jsonc",
     "examples/scenarios",
@@ -29,7 +24,7 @@
     "test": "npm run build && node --test dist/test/*.test.js",
     "test:integration": "npm run build && node --test --test-concurrency=1 dist/integration/*.test.js",
     "test:shared-smoke": "npm run build && node dist/integration/shared-smoke.js",
-    "verify": "npm run build && node dist/scripts/verify.js",
+    "verify": "npm run check && npm test && npm run test:integration && npm run pack:check",
     "pack:check": "npm pack --dry-run"
   },
   "peerDependencies": {

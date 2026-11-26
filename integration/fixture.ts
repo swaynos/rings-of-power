@@ -5,15 +5,12 @@ import assert from "node:assert/strict";
 import { Effect } from "effect";
 import { OpenCode } from "@opencode/sdk/effect";
 import { Agent, Model, Provider, Plugin } from "@opencode/plugin/effect";
-import { buildPlugin } from "../src/plugin.js";
-import { roleAgents } from "../src/contracts.js";
+import { buildPlugin, roleAgents } from "../src/plugin.js";
 import { fixtureResponse } from "./responses.js";
 
 export const fixed = "export const total = (price, discount, tax) => price * (1 - discount) * (1 + tax);\n";
 export const broken = "export const total = (price, discount, tax) => price * (1 + tax) - discount;\n";
 export const checks = 'import test from "node:test"; import assert from "node:assert/strict"; import { total } from "./invoice.mjs"; test("discount before tax", () => assert.equal(total(100, 0.1, 0.2), 108));\n';
-export const task = { task: "Fix total: discount is a fraction and applies before tax. Preserve other files.",
-  files: ["invoice.mjs"], checks: ["node --test invoice.test.mjs"] };
 export const model = { providerID: Provider.ID.make("fixture"), id: Model.ID.make("fixture") };
 export const ownerAgent = Agent.ID.make("ash-nazg");
 export function response(index: number, call?: { name: string; arguments: unknown }) {
@@ -42,6 +39,7 @@ export async function fixture(fetch: (body: any, request: Request) => Promise<Re
   const host = OpenCode.create<never>({
     app: { version: "2.3.0" }, database: { path: join(root, "opencode.db") },
     config: { directory: config, project: false, claude: false, content: JSON.stringify({
+      experimental: { subagent_depth: 2 },
       providers: { fixture: {
         package: "@opencode/ai/providers/openai-compatible/responses",
         settings: { baseURL: "http://fixture.invalid/v1", apiKey: "local-fixture", transport: "http" },
