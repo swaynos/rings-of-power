@@ -293,6 +293,39 @@ stopping, permissions, disputes, and reload without replay. Real-model usability
 and token savings remain unproven.
 See [implementation status](docs/implementation-status.md).
 
+## Local installation
+
+This is a local development installation, not a published release. Use Node.js
+24 or later and OpenCode `>=2.3.0` (automated tests use the `2.3.0` SDK).
+
+From this checkout, install dependencies and build the plugin:
+
+```sh
+npm ci --ignore-scripts
+npm run build
+```
+
+Add the checkout's absolute path to `plugins` in your project's `opencode.jsonc`
+(or `~/.config/opencode/opencode.json` for all your projects):
+
+```json
+{
+  "$schema": "https://opencode.ai/config.json",
+  "plugins": ["/absolute/path/to/rings-of-power"]
+}
+```
+
+Merge this entry and the `agents` definitions from
+[`examples/opencode.jsonc`](examples/opencode.jsonc) into your existing config;
+preserve unrelated settings and choose models available to you. Then select
+**rings-one-ring**. This does not change your default agent.
+OpenCode reloads configuration automatically; use `/reload` if needed, not a
+shared-service restart.
+
+Coordination is optional and disabled by default; see the
+[coordination guide](docs/coordination.md) to enable it.
+Read the [operator guide](docs/operator-guide.md) for permissions and Stop behavior.
+
 ## Build and test
 
 Development uses Node.js 24 or later and npm. The plugin targets OpenCode
