@@ -10,7 +10,12 @@
   "files": [
     "dist/src/plugin.*",
     "dist/src/workspace.*",
+    "dist/src/contracts.*",
+    "dist/src/runtime.*",
+    "dist/src/compatibility.*",
+    "dist/src/coordination.*",
     "examples/opencode.jsonc",
+    "examples/coordination.jsonc",
     "docs",
     "README.md"
   ],

@@ -55,12 +55,22 @@ An optional worker call has this form:
 }
 ```
 
-The call waits for a report from one native worker. The listed files are both
-readable and writable, relative to the current project location.
-Only delegate files the human permits. The example asks for delegation approval.
+The call waits for a report from one native worker, for at most ten minutes.
+The listed files are both readable and writable, relative to the current
+project location. Optional `references` are readable but never writable.
+Only delegate files the human permits. The tool explicitly asserts delegation
+approval for `rings-worker`, plus native read/edit permissions for the assignment.
+Rejecting without feedback ends the step; feedback is retained as a native tool error.
 Worker tools reject protected paths, traversal, symlinks, and files over
 128,000 bytes. Files must be UTF-8. A task permits at most 50 exact paths.
 The worker cannot use shell, MCP, Code Mode, or further delegation.
+It reads `{content, revision, nextOffset}` with `rings_read` and passes `expectedRevision`
+to `rings_edit` or `rings_write`. A missing file returns null content/revision;
+null on write means exclusive creation, never overwrite. Prefer the targeted
+edit tool. Changed revisions and hard links are rejected before truncation.
+Each file tool asserts both its custom action and native read/edit permission.
+Reads return up to 8,000 characters; pass `offset:nextOffset` for another page.
+The revision covers the whole file and appears before content in the output.
 Its task and file scope are native session metadata; there is no Rings database.
 The owner inspects the final files and runs the checks after the call returns.
 
@@ -68,6 +78,16 @@ The limit is one delegation per loaded location, not a cross-location or
 distributed lock. Do not run workers against the same files from another
 location or server. The owner must not edit worker files while the call runs.
 Natural-language scope for direct work is not a sandbox.
+The custom file boundary is not an OS sandbox either: revision checks do not
+provide filesystem transactions against hostile concurrent processes.
+
+## Optional coordination
+
+See [the bounded coordination guide](coordination.md) before enabling
+`options.coordination`. The default workflow does not require goal JSON.
+Coordination adds a JSON `/rings-goal` command, one owner/reviewer and bounded
+Wizard rulings. Stop the named owner session to stop its active subordinate
+call; stopping the controller after the command returns does not stop that owner.
 
 ## Stop or failure
 

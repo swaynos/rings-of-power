@@ -1,4 +1,5 @@
-import { mkdtemp, writeFile } from "node:fs/promises";
+import { mkdtemp, realpath, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
@@ -6,7 +7,7 @@ import assert from "node:assert/strict";
 import { isSupportedOpenCodeVersion } from "../src/plugin.js";
 
 const execute = promisify(execFile);
-const directory = await mkdtemp("/tmp/opencode/rings-shared-smoke-");
+const directory = await mkdtemp(join(await realpath(tmpdir()), "opencode-rings-shared-smoke-"));
 await execute("git", ["init", "--quiet", directory]);
 await writeFile(join(directory, "opencode.json"), JSON.stringify({
   $schema: "https://opencode.ai/config.json",

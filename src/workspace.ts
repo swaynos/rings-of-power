@@ -1,21 +1,23 @@
 import { constants } from "node:fs";
 import { isUtf8 } from "node:buffer";
+import { createHash } from "node:crypto";
 import { lstat, mkdir, open, realpath } from "node:fs/promises";
 import { join, resolve, relative, isAbsolute } from "node:path";
 import { Effect } from "effect";
 
 const protectedNames = new Set([".git", ".opencode", ".env", "node_modules", ".rings-work"]);
 const maxFile = 128_000;
+const revision = (content: string) => createHash("sha256").update(content).digest("hex");
 function requireCondition(condition: unknown, message: string): asserts condition {
   if (!condition) throw new Error(message);
 }
 // Finish bounded filesystem operations before releasing their tool scope.
 const io = <A>(fn: () => Promise<A>) => Effect.tryPromise({
-  try: fn, catch: (e) => new Error(String(e)),
+  try: fn, catch: (e) => e instanceof Error ? e : new Error(String(e)),
 }).pipe(Effect.uninterruptible);
 
 export function validPath(path: string) {
-  requireCondition(path.length > 0 && path.length < 512 && !isAbsolute(path) && !path.includes("\\"), "Expected a relative workspace path");
+  requireCondition(path.length > 0 && path.length < 512 && !isAbsolute(path) && !/[\\*?]/.test(path), "Expected an exact relative workspace path");
   const parts = path.split(/[\\/]/);
   requireCondition(parts.every((p) => p && p !== "." && p !== ".." && !protectedNames.has(p) && !p.startsWith(".env.") && !p.includes("\0")), "Protected or invalid workspace path");
 }
@@ -54,7 +56,7 @@ export class Workspace {
     const handle = await open(target, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
     try {
       const stat = await handle.stat();
-      requireCondition(stat.isFile() && stat.size <= maxFile, "Not a bounded regular file");
+      requireCondition(stat.isFile() && stat.nlink === 1 && stat.size <= maxFile, "Not a bounded single-link regular file");
       const buffer = Buffer.alloc(maxFile + 1);
       let total = 0;
       while (total < buffer.length) {
@@ -69,15 +71,56 @@ export class Workspace {
     } finally { await handle.close(); }
   });
 
-  write = (path: string, content: string, allowed: readonly string[]) => io(async () => {
+  snapshot = (path: string) => this.read(path).pipe(
+    Effect.map((content) => ({ content, revision: revision(content) as string | null })),
+    Effect.catch((error) => (error as NodeJS.ErrnoException).code === "ENOENT"
+      ? Effect.succeed({ content: null, revision: null })
+      : Effect.fail(error)),
+  );
+
+  write = (path: string, content: string, allowed: readonly string[], expectedRevision: string | null) => io(async () => {
     requireCondition(allowed.includes(path), "File outside worker scope");
     requireCondition(Buffer.byteLength(content) <= maxFile, "File exceeds size limit");
-    const target = await safePath(this.root, path, true);
-    const handle = await open(target, constants.O_WRONLY | constants.O_CREAT | constants.O_NOFOLLOW | constants.O_NONBLOCK, 0o600);
+    const target = await safePath(this.root, path, expectedRevision === null);
+    const flags = constants.O_RDWR | constants.O_NOFOLLOW | constants.O_NONBLOCK
+      | (expectedRevision === null ? constants.O_CREAT | constants.O_EXCL : 0);
+    const handle = await open(target, flags, 0o600);
     try {
-      requireCondition((await handle.stat()).isFile(), "Not a regular file");
+      const stat = await handle.stat();
+      requireCondition(stat.isFile() && stat.nlink === 1 && stat.size <= maxFile, "Not a bounded single-link regular file");
+      if (expectedRevision !== null) {
+        const buffer = Buffer.alloc(maxFile + 1);
+        let total = 0;
+        while (total < buffer.length) {
+          const { bytesRead } = await handle.read(buffer, total, buffer.length - total, total);
+          if (bytesRead === 0) break;
+          total += bytesRead;
+        }
+        requireCondition(total <= maxFile && isUtf8(buffer.subarray(0, total)), "Not bounded UTF-8");
+        requireCondition(revision(buffer.subarray(0, total).toString("utf8")) === expectedRevision,
+          "Stale write: read the current file before editing");
+      }
       await handle.truncate(0);
-      await handle.writeFile(content, "utf8");
+      // Positional reads above must not affect the write offset.
+      const data = Buffer.from(content);
+      let offset = 0;
+      while (offset < data.length) {
+        const result = await handle.write(data, offset, data.length - offset, offset);
+        requireCondition(result.bytesWritten > 0, "Incomplete write");
+        offset += result.bytesWritten;
+      }
+      return { revision: revision(content) };
     } finally { await handle.close(); }
   });
+
+  edit = (path: string, oldString: string, newString: string, allowed: readonly string[], expectedRevision: string) =>
+    Effect.gen({ self: this }, function*() {
+      requireCondition(allowed.includes(path), "File outside worker scope");
+      requireCondition(oldString.length > 0 && oldString !== newString, "Expected a non-empty, changed edit");
+      const current = yield* this.snapshot(path);
+      requireCondition(current.content !== null && current.revision === expectedRevision, "Stale edit: read the current file");
+      const first = current.content.indexOf(oldString);
+      requireCondition(first >= 0 && first === current.content.lastIndexOf(oldString), "Edit must match exactly once");
+      return yield* this.write(path, current.content.replace(oldString, () => newString), allowed, expectedRevision);
+    });
 }

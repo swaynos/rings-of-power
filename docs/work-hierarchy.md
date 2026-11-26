@@ -8,7 +8,10 @@ and describes the intended architecture.
 
 | Source | User objective |
 |---|---|
-| OpenCode `/goal` | Make the notes app usable without an internet connection, with edits synchronized when connectivity returns. |
+| Explicit user goal | Make the notes app usable without an internet connection, with edits synchronized when connectivity returns. |
+
+The current bounded slice uses `/rings-goal`, not a native `/goal` integration,
+and supports one sub-goal. This multi-sub-goal example remains design intent.
 
 ## Sub-goals
 

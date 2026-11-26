@@ -7,6 +7,8 @@
 - [Wizards and disputes](wizards-and-disputes.md): human-on-the-loop tie-breaking,
   evidence-gated side switching, and advisory routing.
 - [Operator guide](operator-guide.md): install, work, delegate, and stop.
+- [Bounded coordination](coordination.md): opt-in owner, review, builder, holds, and Wizard rounds.
+- [V2 tooling decisions](tooling.md): architecture, evidence, and the next evaluation gate.
 - [Implementation status](implementation-status.md): current scope and future assessment.
 - [Dependency review](dependency-review.md): known development dependency risks.
 - [Writing guide](writing-guide.md): house style.

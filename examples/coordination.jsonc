@@ -1,0 +1,23 @@
+{
+  "$schema": "https://opencode.ai/config.json",
+  // Merge alongside examples/opencode.jsonc. Use the same plugin path.
+  "plugins": [
+    { "package": "/absolute/path/to/rings-of-power", "options": { "coordination": true } }
+  ],
+  "agents": {
+    // Select models here to suit your account. Roles use native sessions.
+    // The server supplies exact session permissions and execution boundaries.
+    "rings-owner": {
+      "description": "Own one bounded sub-goal across tasks.", "mode": "subagent",
+      "permissions": [{ "action": "*", "resource": "*", "effect": "deny" }]
+    },
+    "rings-reviewer": {
+      "description": "Nenya: preserve essential value through evidence.", "mode": "subagent",
+      "permissions": [{ "action": "*", "resource": "*", "effect": "deny" }]
+    },
+    "rings-wizard": {
+      "description": "Fresh read-only deadlock adjudicator.", "mode": "subagent",
+      "permissions": [{ "action": "*", "resource": "*", "effect": "deny" }]
+    }
+  }
+}

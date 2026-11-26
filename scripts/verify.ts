@@ -4,6 +4,7 @@ import { promisify } from "node:util";
 import { mkdir, readFile, readdir, writeFile, stat } from "node:fs/promises";
 import { join, dirname, resolve } from "node:path";
 import assert from "node:assert/strict";
+import { compatibility } from "../src/compatibility.js";
 
 const execute = promisify(execFile);
 const hash = (value: string | Buffer) => createHash("sha256").update(value).digest("hex");
@@ -65,7 +66,8 @@ if (process.argv.includes("--shared-smoke")) {
 const passed = results.every((r) => r.passed === true);
 const report = {
   version: 1, at: new Date().toISOString(), sourceDigest, hashes,
-  environment: { platform: process.platform, architecture: process.arch, node: process.version, opencodeContract: ">=2.3.0", effect: "4.1.0" },
+  environment: { platform: process.platform, architecture: process.arch, node: process.version,
+    opencodeContract: compatibility.tested, effect: compatibility.effect },
   documentation: { passed: true },
   passed, results,
   releaseAccepted: false,

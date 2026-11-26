@@ -20,7 +20,12 @@ test("simple delegation rejects invalid input before execution", () => {
   for (const files of [[], ["../outside"], ["/absolute"], [".env"], ["a", "a"]]) {
     assert.throws(() => validateDelegation(decode({ ...task, files })));
   }
-  for (const value of [{ ...task, checks: [] }, { ...task, task: " " }, { ...task, checks: [" "] }]) {
+  for (const value of [
+    { ...task, checks: [] },
+    { ...task, task: " " },
+    { ...task, checks: [" "] },
+    { ...task, references: ["invoice.mjs"] },
+  ]) {
     assert.throws(() => validateDelegation(decode(value)));
   }
 });

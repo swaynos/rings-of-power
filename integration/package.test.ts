@@ -1,6 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { mkdtemp, mkdir, readFile } from "node:fs/promises";
+import { mkdtemp, mkdir, readFile, realpath } from "node:fs/promises";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
@@ -11,14 +12,15 @@ import { AbsolutePath } from "@opencode/schema/schema";
 
 const execute = promisify(execFile);
 test("installed package loads through the native OpenCode plugin loader", { timeout: 110000 }, async () => {
-  const root = await mkdtemp("/tmp/opencode/rings-package-");
+  const root = await mkdtemp(join(await realpath(tmpdir()), "opencode-rings-package-"));
   const packed = await execute("npm", ["pack", "--json", "--pack-destination", root], { cwd: process.cwd(), timeout: 30000 });
   const info = JSON.parse(packed.stdout)[0];
   const expected = [
-    ...["plugin", "workspace"].flatMap((name) => [".js", ".d.ts", ".js.map"].map((ext) => `dist/src/${name}${ext}`)),
-    "examples/opencode.jsonc", "package.json", "README.md",
+    ...["plugin", "workspace", "contracts", "runtime", "compatibility", "coordination"]
+      .flatMap((name) => [".js", ".d.ts", ".js.map"].map((ext) => `dist/src/${name}${ext}`)),
+    "examples/opencode.jsonc", "examples/coordination.jsonc", "package.json", "README.md",
     ...["README.md", "operator-guide.md", "implementation-status.md", "dependency-review.md",
-      "writing-guide.md", "work-hierarchy.md", "wizards-and-disputes.md"].map((path) => `docs/${path}`),
+      "writing-guide.md", "work-hierarchy.md", "wizards-and-disputes.md", "coordination.md", "tooling.md"].map((path) => `docs/${path}`),
   ];
   assert.deepEqual(info.files.map((file: { path: string }) => file.path).sort(), expected.sort(),
     "The package must contain only the current runtime, example, and documentation");

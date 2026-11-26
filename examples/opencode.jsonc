@@ -20,7 +20,8 @@
       "permissions": [
         { "action": "*", "resource": "*", "effect": "deny" },
         { "action": "rings_read", "resource": "*", "effect": "allow" },
-        { "action": "rings_write", "resource": "*", "effect": "allow" }
+        { "action": "rings_write", "resource": "*", "effect": "allow" },
+        { "action": "rings_edit", "resource": "*", "effect": "allow" }
       ]
     }
   }

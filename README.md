@@ -43,17 +43,19 @@ resolution rules. Allegiance is separate from authority: changing sides does
 not itself grant new permissions.
 The metaphor does not authorize agents to ignore human instructions, alter
 files outside scope, or invent hidden goals.
-Those mechanics are not implemented, and this vision does not activate them.
+The full mechanics are not implemented. The opt-in slice below implements only
+one bounded owner/reviewer/builder/dispute path; this vision does not activate it.
 
 ### Goals, sub-goals, and tasks
 
 | Term | Definition | Responsibility |
 |---|---|---|
-| Goal | The user's objective set through OpenCode's `/goal`. | The One Ring coordinates delivery against the user's intent. |
+| Goal | The user's explicitly supplied objective; the current slice uses `/rings-goal`. | The One Ring coordinates delivery against the user's intent. |
 | Sub-goal | A verifiable outcome needed to achieve the goal. | A Dwarf owns the outcome, its acceptance criteria, and its dependencies. |
 | Task | A bounded assignment that contributes to a sub-goal. | A builder executes the assignment within its scope and verifies the result. |
 
-The user's `/goal` is the source of intent.
+The user's explicit goal is the source of intent.
+Native OpenCode `/goal` integration has not been established.
 The One Ring decomposes it without silently replacing it.
 Sub-goals describe outcomes; tasks describe the work needed to reach them.
 Finishing the task list does not prove the outcome.
@@ -210,7 +212,7 @@ objections.
 2. **Deadlock trigger:** The harness invokes a fresh Wizard only when One Ring
    or a Dwarf remains deadlocked with an Elven Ring, or when two or more of the
    Three disagree on the same change.
-3. **Ground-truth audit:** The Wizard inspects the `/goal`, the proposal, the
+3. **Ground-truth audit:** The Wizard inspects the user's goal, the proposal, the
    objection, and actual project files (read-only). It checks whether either
    side has fallen into its documented failure mode.
 4. **Side selection sets blocking effect and routing:**
@@ -223,8 +225,8 @@ objections.
      the owning Dwarf (to revise sub-goal contracts or tasks), and seldomly as a
      single capped, read-only hazard notice to a builder from the Nine.
 5. **Rare escalation:** The harness pauses for the human only if a Round 2
-   deadlock still blocks the `/goal`, or if resolution requires changing the
-   `/goal` or expanding human-approved scope or permissions.
+    deadlock still blocks the goal, or if resolution requires changing the
+    goal or expanding human-approved scope or permissions.
 
 #### Switching sides and authority limits
 
@@ -258,16 +260,21 @@ concrete tie-break, side switch, and bounded Men-builder advisory.
 - Whether Seven and Nine are literal concurrency limits remains open.
 - The default model policy for the Seven remains open.
 - The Three are three distinct, persistent identities.
-- Runtime contracts and session transport for the Three, Seven, Nine, and
-  Wizards await implementation past the OpenCode `2.*` series.
+- Scaling the bounded V2 coordination slice into all three persistent reviewers,
+  multiple owners, and concurrent builders remains open.
 
 ## Current implementation
 
 Today, The Rings of Power is a small OpenCode v2 extension.
 One Ring works directly with native tools. It can use one file-scoped worker
-when delegation helps. The Three, Seven, Nine, Wizard tie-breakers, and
-conflict-resolution rules described above are not implemented. The goal
-hierarchy is design intent, not an implemented `/goal` integration.
+when delegation helps. Workers have exact writable files, separate read-only
+references, targeted edits, and revision checks against stale overwrites.
+
+An [opt-in coordination slice](docs/coordination.md) adds one explicit goal,
+one durable owner, one persistent Nenya reviewer, fresh builders, and fresh
+read-only Wizards with evidence-gated two-round rulings. Holds block coordinated
+builder writes. The full Three/Seven/Nine hierarchy and native `/goal`
+integration remain unimplemented.
 
 Give One Ring an ordinary task, the permitted files, and required checks.
 It changes the files, checks the final result, and reports what remains.
@@ -276,12 +283,14 @@ Human acceptance stays separate from delivery.
 
 Use native Stop. Completed edits and native failure records remain.
 Rings does not automatically replay uncertain work or resume work after reload.
-It uses native sessions, messages, usage, and worker metadata, not a separate
-database.
+It uses native sessions, messages, usage, and worker metadata. The opt-in slice
+stores only its contract, hold, role IDs, and rulings in native plugin storage;
+it does not duplicate conversations in a separate database.
 
 **Status:** Development build, not an accepted release.
 Scripted tests cover an invoice correction, delegation, invalid input, scope,
-and stopping. Real-model usability and token savings remain unproven.
+stopping, permissions, disputes, and reload without replay. Real-model usability
+and token savings remain unproven.
 See [implementation status](docs/implementation-status.md).
 
 ## Build and test
