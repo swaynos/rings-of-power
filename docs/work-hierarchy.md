@@ -10,8 +10,9 @@ and describes the intended architecture.
 |---|---|
 | Explicit user goal | Make the notes app usable without an internet connection, with edits synchronized when connectivity returns. |
 
-The current bounded slice uses `/rings-goal`, not a native `/goal` integration,
-and supports one sub-goal. This multi-sub-goal example remains design intent.
+`/rings-goal` is an optional Rings command, not a native `/goal` integration.
+Use `rings-owner` assignments for independent outcomes. Their task structures
+and file lists can change as investigation proceeds.
 
 ## Sub-goals
 
@@ -25,9 +26,10 @@ the complete outcome.
 
 ## Tasks
 
-Each assignment gives a fresh builder from the Nine the contracts, constraints,
+Each assignment gives a builder from the Nine the context, actual user constraints,
 and completion criteria it needs.
-The table summarizes the work; each row still needs that context before dispatch.
+The table summarizes possible work. It is not an approval checklist.
+Independent assignments can start fresh. Rework can keep the same session.
 
 | ID | Sub-goal | Task |
 |---|---|---|

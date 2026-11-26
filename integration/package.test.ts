@@ -16,11 +16,15 @@ test("installed package loads through the native OpenCode plugin loader", { time
   const packed = await execute("npm", ["pack", "--json", "--pack-destination", root], { cwd: process.cwd(), timeout: 30000 });
   const info = JSON.parse(packed.stdout)[0];
   const expected = [
-    ...["plugin", "workspace", "contracts", "runtime", "compatibility", "coordination"]
+    ...["plugin", "contracts", "runtime", "compatibility", "coordination", "assignments"]
       .flatMap((name) => [".js", ".d.ts", ".js.map"].map((ext) => `dist/src/${name}${ext}`)),
     "examples/opencode.jsonc", "examples/coordination.jsonc", "package.json", "README.md",
+    ...[["invoice", "invoice"], ["exports", "export"], ["sync", "sync"]]
+      .flatMap(([directory, module]) => ["PROJECT.md", `${module}.mjs`, `${module}.test.mjs`]
+        .map((file) => `examples/scenarios/${directory}/${file}`)),
     ...["README.md", "operator-guide.md", "implementation-status.md", "dependency-review.md",
-      "writing-guide.md", "work-hierarchy.md", "wizards-and-disputes.md", "coordination.md", "tooling.md"].map((path) => `docs/${path}`),
+      "writing-guide.md", "work-hierarchy.md", "wizards-and-disputes.md", "coordination.md", "tooling.md",
+      "limitations.md", "scenarios.md"].map((path) => `docs/${path}`),
   ];
   assert.deepEqual(info.files.map((file: { path: string }) => file.path).sort(), expected.sort(),
     "The package must contain only the current runtime, example, and documentation");

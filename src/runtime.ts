@@ -22,22 +22,3 @@ export const authorize = (ctx: Plugin.Context, context: Tool.Context, action: st
     save: [...resources],
     source: { type: "tool", messageID: context.messageID, id: context.id },
   });
-
-// A tool owns its synchronous subordinate run. No completion notice may wake a stopped caller.
-export const runSession = (ctx: Plugin.Context, sessionID: Parameters<typeof ctx.session.wait>[0]["sessionID"],
-  text: string, context: Tool.Context) => {
-  const run = ctx.session.prompt({ sessionID, text }).pipe(
-    Effect.andThen(ctx.session.wait({ sessionID })),
-    Effect.timeout("10 minutes"),
-  );
-  return (context.cancel
-    ? Effect.raceFirst(run, context.cancel.pipe(Effect.andThen(Effect.interrupt)))
-    : run).pipe(
-    Effect.onExit((exit) => exit._tag === "Failure"
-      ? ctx.session.interrupt({ sessionID, resume: false }).pipe(
-        Effect.catchCause((cause) => Effect.logWarning("Session stop is unconfirmed; inspect before retrying", {
-          sessionID, cause: String(cause),
-        })),
-      ) : Effect.void),
-  );
-};

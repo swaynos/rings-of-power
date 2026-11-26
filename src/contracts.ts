@@ -1,23 +1,30 @@
 import { Schema } from "effect";
-import { validPath } from "./workspace.js";
 
-export const Text = Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(16000), Schema.isPattern(/\S/));
-export const Paths = Schema.Array(Text).check(Schema.isMaxLength(50));
+export const Text = Schema.String.check(Schema.isPattern(/\S/));
 export const Delegation = Schema.Struct({
   task: Text,
-  files: Paths.check(Schema.isMinLength(1)),
-  references: Schema.optionalKey(Paths),
-  checks: Schema.Array(Text).check(Schema.isMinLength(1), Schema.isMaxLength(20)),
+  files: Schema.optionalKey(Schema.Array(Schema.String)),
+  references: Schema.optionalKey(Schema.Array(Schema.String)),
+  checks: Schema.optionalKey(Schema.Array(Schema.String)),
+  agent: Schema.optionalKey(Text),
+  sessionID: Schema.optionalKey(Text),
 });
-export const Worker = Schema.Struct({
+export const Assignment = Schema.Struct({
   owner: Schema.String,
   task: Delegation,
-  goalID: Schema.optionalKey(Schema.String),
 });
-
-export function validateDelegation(value: typeof Delegation.Type) {
-  const paths = [...value.files, ...value.references ?? []];
-  for (const path of paths) validPath(path);
-  if (new Set(paths).size !== paths.length) throw new Error("Duplicate file path");
-  if (!value.task.trim() || value.checks.some((check) => !check.trim())) throw new Error("Empty task or check");
-}
+export type Assignment = typeof Assignment.Type;
+export const assignment = Schema.decodeUnknownOption(Assignment);
+export const validateDelegation = (value: typeof Delegation.Type) => {
+  if (!value.task.trim()) throw new Error("An assignment needs an objective");
+};
+export const primaryAgent = "ash-nazg";
+export const roleAgents = [
+  "rings-worker",
+  "rings-owner",
+  "rings-nenya",
+  "rings-vilya",
+  "rings-narya",
+  "rings-wizard",
+] as const;
+export const ringsAgents: readonly string[] = [primaryAgent, ...roleAgents];

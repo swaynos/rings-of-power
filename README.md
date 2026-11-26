@@ -25,11 +25,11 @@ The architecture remains under exploration:
 
 - **Middle-earth** is the shared project space, not an agent or a task database.
 - **Sauron** is the human on the loop who defines what that space should become.
-- **The One Ring** turns the human's intent into action and coordinates delivery.
+- **Ash nazg (the One Ring)** turns the human's intent into action and coordinates delivery.
 - **The Elven Rings (the Three)** protect value, sound reasoning, and cohesion.
 - **The Dwarven Rings (the Seven)** own sub-goals across multiple tasks.
 - **The Rings for Men (the Nine)** execute bounded tasks with fresh context.
-- **Wizards** form one unnamed, read-only advisor class that breaks deadlocks by
+- **Wizards** form one unnamed advisor class that investigates deadlocks by
   choosing the side backed by evidence, keeping human-on-the-loop work moving.
 
 For agents interpreting this design, disagreement is substantive.
@@ -43,14 +43,14 @@ resolution rules. Allegiance is separate from authority: changing sides does
 not itself grant new permissions.
 The metaphor does not authorize agents to ignore human instructions, alter
 files outside scope, or invent hidden goals.
-The full mechanics are not implemented. The opt-in slice below implements only
-one bounded owner/reviewer/builder/dispute path; this vision does not activate it.
+The current implementation provides open-ended assignments and advisory reviews.
+Automatic reviewer activation and real-model effectiveness remain under evaluation.
 
 ### Goals, sub-goals, and tasks
 
 | Term | Definition | Responsibility |
 |---|---|---|
-| Goal | The user's explicitly supplied objective; the current slice uses `/rings-goal`. | The One Ring coordinates delivery against the user's intent. |
+| Goal | The user's explicitly supplied objective, expressed in an ordinary request or optional `/rings-goal` command. | The One Ring coordinates delivery against the user's intent. |
 | Sub-goal | A verifiable outcome needed to achieve the goal. | A Dwarf owns the outcome, its acceptance criteria, and its dependencies. |
 | Task | A bounded assignment that contributes to a sub-goal. | A builder executes the assignment within its scope and verifies the result. |
 
@@ -137,7 +137,7 @@ For a compatibility layer, Nenya questions the cost to simplicity.
 Vilya questions whether compatibility is necessary to achieve the goal.
 Narya questions the competing concepts and interfaces it introduces.
 
-The Three persist for the lifespan of the owning harness/session.
+The Three are distinct, persistent identities for the lifespan of the owning harness/session.
 Their findings, disputed assumptions, and accepted tradeoffs carry across tasks
 and sub-goals.
 "Eternally running" describes enduring identity and responsibility, with activation
@@ -159,7 +159,8 @@ facts, scope, constraints, and completion criteria.
 Builders receive the context they need rather than the parent's full conversation.
 
 A builder investigates, implements, verifies, and corrects its work until the
-task is complete.
+task is complete. An assignment is working context, not a fixed permission set.
+Builders can discover files and revise the approach within the user's objective.
 If intervention is necessary, it reports a concrete blocker.
 It returns results, verification evidence, and unresolved issues.
 Each new assignment starts fresh; investigation and rework stay within the same
@@ -186,7 +187,8 @@ reassigned.
 
 The Nine complete assignments; the Seven establish that the outcome holds.
 Dwarven independence does not override human instructions.
-The default model policy for the Seven remains open.
+Choose each owner's model in OpenCode configuration to suit the outcome.
+Model recommendations are starting points, not requirements.
 
 ### Wizards: unbiased tie-breakers
 
@@ -196,7 +198,8 @@ One Ring is biased toward change, and the Three are biased toward preservation.
 When those fixed mandates collide, a **Wizard** breaks the tie using ground
 truth in Middle-earth so execution continues without burning human attention.
 
-Wizard is one unnamed, abstract, read-only agent class.
+Wizard is one unnamed advisor class. Its purpose is independent investigation,
+not permission enforcement.
 The design avoids named personas (such as Gandalf, who holds Narya) and drops
 configurable wizard counts.
 The harness instantiates a fresh Wizard only on demand when a deadlock occurs;
@@ -204,94 +207,56 @@ uncontested work spends zero Wizard tokens.
 Fresh context per dispute keeps each ruling independent of past plans and past
 objections.
 
-#### Conflict resolution and blocking authority
+#### Conflict resolution and authority
 
-1. **Direct resolution first:** When an Elven Ring files an objection, One Ring
-   or the owning Dwarf can accept it or satisfy its `resolutionConditions`
-   directly with no Wizard invoked.
-2. **Deadlock trigger:** The harness invokes a fresh Wizard only when One Ring
-   or a Dwarf remains deadlocked with an Elven Ring, or when two or more of the
-   Three disagree on the same change.
-3. **Ground-truth audit:** The Wizard inspects the user's goal, the proposal, the
-   objection, and actual project files (read-only). It checks whether either
-   side has fallen into its documented failure mode.
-4. **Side selection sets blocking effect and routing:**
-   - **Siding with the human (Sauron):** Lifts the Elven hold so work proceeds
-     within existing permissions. The Wizard sends one brief, unsolicited,
-     non-blocking notice directly to the human, unfiltered by One Ring.
-   - **Siding with Middle-earth:** Imposes a bounded hold on the contested
-     change without interrupting the human. Counsel is logged in session
-     metadata and routed to the Three (to sharpen or reconcile objections), to
-     the owning Dwarf (to revise sub-goal contracts or tasks), and seldomly as a
-     single capped, read-only hazard notice to a builder from the Nine.
-5. **Rare escalation:** The harness pauses for the human only if a Round 2
-    deadlock still blocks the goal, or if resolution requires changing the
-    goal or expanding human-approved scope or permissions.
+1. Resolve a concrete objection directly when possible.
+2. Use a fresh Wizard when independent investigation can resolve a dispute.
+3. Give the Wizard the objective, proposal, objection, and relevant evidence.
+4. Record the recommendation, its evidence, and what would change it.
+5. Revise the approach when the evidence supports a change.
+6. Ask the human when a material decision requires their judgment. Do not ask
+   them to resolve routine implementation details.
 
-#### Switching sides and authority limits
-
-Every Wizard ruling MUST name a falsifiable `switchCondition` stating the exact
-file evidence, check result, or plan revision that would flip its side.
-Re-evaluation is capped at two rounds (at most one allegiance switch per
-dispute).
-The harness rejects Round 2 in code unless a concrete `evidence_delta` (new
-check output or file proof) or `plan_delta` (revised plan, scope, or contract)
-exists; prose pushback alone cannot trigger re-evaluation or change a Wizard's
-side.
-Switching sides flips both the blocking effect and advisory channel and records
-the invalidated premise and new evidence.
-
-Allegiance never changes permissions.
-A Wizard remains read-only on either side and cannot edit files, run shell
-commands, or delegate.
-Rare direct contact with a builder from the Nine is capped at one read-only
-advisory per task, requires a cited hazard inside the builder's file scope, and
-cannot instruct the builder to ignore human intent or widen its scope.
+Reviews and Wizard advice are advisory: they never impose holds, require
+approval, or alter permissions. A new investigation should address a new fact
+or a meaningful plan change, not repeat an argument.
 
 All model choices are user-configurable.
 As a default starting point, a Wizard targets **GPT-6 Sol with maximum
 reasoning** or **GPT-6.1 Astra with medium reasoning**.
 
 See the [Wizards and disputes walkthrough](docs/wizards-and-disputes.md) for a
-concrete tie-break, side switch, and bounded Men-builder advisory.
+concrete investigation, recommendation, and revision based on new evidence.
 
-### Open design decisions
+### Agent counts and model configuration
 
-- Whether Seven and Nine are literal concurrency limits remains open.
-- The default model policy for the Seven remains open.
-- The Three are three distinct, persistent identities.
-- Scaling the bounded V2 coordination slice into all three persistent reviewers,
-  multiple owners, and concurrent builders remains open.
+- Seven and Nine are metaphors, not concurrency limits.
+- Models are configurable per agent through `agents.<agent-id>.model`.
+  See [role model configuration](docs/operator-guide.md#choose-role-models).
+- Reviews are optional. Each perspective's session is reused within its controller.
 
 ## Current implementation
 
-Today, The Rings of Power is a small OpenCode v2 extension.
-One Ring works directly with native tools. It can use one file-scoped worker
-when delegation helps. Workers have exact writable files, separate read-only
-references, targeted edits, and revision checks against stale overwrites.
+The primary agent is **Ash nazg** (`ash-nazg`), the sole human-selectable Rings
+profile. Internal roles (`rings-worker`, `rings-owner`, `rings-nenya`,
+`rings-vilya`, `rings-narya`, `rings-wizard`) are hidden subagents with full
+native tools and your existing OpenCode permissions.
 
-An [opt-in coordination slice](docs/coordination.md) adds one explicit goal,
-one durable owner, one persistent Nenya reviewer, fresh builders, and fresh
-read-only Wizards with evidence-gated two-round rulings. Holds block coordinated
-builder writes. The full Three/Seven/Nine hierarchy and native `/goal`
-integration remain unimplemented.
+Ash nazg can work directly or launch concurrent background assignments.
+Builders and owners investigate, edit, test, and accept rework in the same
+session; plans, file lists, and check lists are revisable working notes.
+[Coordination](docs/coordination.md) provides shared goals and plans (`rings_plan`),
+three persistent reviewer identities (`rings_review`), and fresh Wizard
+tie-breakers (`rings_resolve`). `/rings-goal` is optional and accepts plain text.
 
-Give One Ring an ordinary task, the permitted files, and required checks.
-It changes the files, checks the final result, and reports what remains.
-There is no self-assignment protocol, goal JSON, or approval ceremony.
-Human acceptance stays separate from delivery.
-
-Use native Stop. Completed edits and native failure records remain.
-Rings does not automatically replay uncertain work or resume work after reload.
-It uses native sessions, messages, usage, and worker metadata. The opt-in slice
-stores only its contract, hold, role IDs, and rulings in native plugin storage;
-it does not duplicate conversations in a separate database.
+Native Stop propagates from active Rings controllers to owned descendants; use
+`/rings-stop` when a controller is idle. See [differences from Build](docs/limitations.md).
 
 **Status:** Development build, not an accepted release.
-Scripted tests cover an invoice correction, delegation, invalid input, scope,
-stopping, permissions, disputes, and reload without replay. Real-model usability
-and token savings remain unproven.
-See [implementation status](docs/implementation-status.md).
+Scripted tests cover native capabilities, worker verification, concurrent
+assignments, permissions, Stop, advisory review, and reload.
+Real-model usability and token savings remain under evaluation; see
+[implementation status](docs/implementation-status.md).
 
 ## Local installation
 
@@ -318,20 +283,47 @@ Add the checkout's absolute path to `plugins` in your project's `opencode.jsonc`
 Merge this entry and the `agents` definitions from
 [`examples/opencode.jsonc`](examples/opencode.jsonc) into your existing config;
 preserve unrelated settings and choose models available to you. Then select
-**rings-one-ring**. This does not change your default agent.
+**Ash nazg** (`ash-nazg`). This does not change your default agent.
 OpenCode reloads configuration automatically; use `/reload` if needed, not a
 shared-service restart.
 
-Coordination is optional and disabled by default; see the
-[coordination guide](docs/coordination.md) to enable it.
+Reviews and shared plans are optional. They require no coordination option.
+See the [coordination guide](docs/coordination.md).
 Read the [operator guide](docs/operator-guide.md) for permissions and Stop behavior.
+
+## How to use it
+
+1. Open OpenCode in the project you want to change.
+2. Merge the installation settings above into that project's `opencode.jsonc`, or use your global installation.
+3. Choose [role models](docs/operator-guide.md#choose-role-models) available through your provider.
+4. Select **Ash nazg** (`ash-nazg`) and run `/rings-doctor` to confirm plugin capabilities.
+5. Describe the result you want and any actual restrictions.
+
+For a runnable first task, copy the [invoice starter project](docs/scenarios.md#prepare-a-project).
+Then send:
+
+```text
+Correct fractional invoice discounts so they apply before tax.
+Keep the public API unchanged. Preserve PROJECT.md and the existing acceptance tests.
+Find the relevant code, implement the change, and run node --test.
+Report the changes, check results, and anything unfinished.
+```
+
+Ash nazg can build directly, delegate, or combine both methods.
+You do not need to predict the implementation files or approve an agent-created task list.
+Inspect the final diff and check results. The invoice starter should finish with all four tests passing.
+Use `/rings-status` to inspect assignments and usage.
+Use native Stop during active work, or `/rings-stop` when the controller is idle.
+
+See [usage and evaluation scenarios](docs/scenarios.md) for reproducible starting projects,
+delegated work, advisory review, and real-model comparisons.
 
 ## Build and test
 
 Development uses Node.js 24 or later and npm. The plugin targets OpenCode
 `>=2.3.0` (tested against the `2.3.0` SDK and Effect `4.1.0`). Direct checks use
 native tools and permissions.
-The worker has bounded UTF-8 file tools and no shell.
+Builders use native tools, including shell and checks.
 
 ```sh
 npm ci --ignore-scripts

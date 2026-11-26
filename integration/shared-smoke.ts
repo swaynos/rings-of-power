@@ -37,7 +37,7 @@ function findDoctor(value: unknown): boolean {
   if (typeof value === "string") {
     try {
       const data = JSON.parse(value);
-      if (data.plugin === "0.1.0" && typeof data.opencode === "string" && isSupportedOpenCodeVersion(data.opencode) && data.workflow === "direct") {
+      if (data.plugin === "0.1.0" && typeof data.opencode === "string" && isSupportedOpenCodeVersion(data.opencode) && data.workflow === "open-ended") {
         detectedVersion = data.opencode;
         return true;
       }

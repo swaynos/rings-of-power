@@ -6,7 +6,7 @@ import { Location } from "@opencode/schema/location";
 import { AbsolutePath } from "@opencode/schema/schema";
 import { fixture, model, response } from "./fixture.js";
 
-test("V2 native child completion wakes a stopped parent; retained sessions accept follow-ups", { timeout: 30000 }, async () => {
+test("Rings suppresses native completion waking a stopped parent; explicit follow-ups still work", { timeout: 30000 }, async () => {
   const waiting = Deferred.makeUnsafe<void>();
   const finish = Deferred.makeUnsafe<void>();
   let requests = 0;
@@ -25,7 +25,7 @@ test("V2 native child completion wakes a stopped parent; retained sessions accep
   await Effect.runPromise(Effect.scoped(Effect.gen(function*(): Effect.fn.Return<void, unknown, Scope.Scope> {
     const host = yield* f.host;
     const parent = yield* host.session.create({
-      title: "Lifecycle fixture", agent: Agent.ID.make("build"), model, location: Location.Ref.make({ directory: AbsolutePath.make(f.directory) }),
+      title: "Lifecycle fixture", agent: Agent.ID.make("ash-nazg"), model, location: Location.Ref.make({ directory: AbsolutePath.make(f.directory) }),
     });
     yield* host.session.prompt({ sessionID: parent.id, text: "parent-in-flight" });
     yield* Deferred.await(waiting).pipe(Effect.timeout("5 seconds"));
@@ -39,11 +39,13 @@ test("V2 native child completion wakes a stopped parent; retained sessions accep
     yield* host.session.wait({ sessionID: parent.id }).pipe(Effect.timeout("5 seconds"));
     const history = JSON.stringify(yield* host.session.context({ sessionID: parent.id }));
     assert.match(history, /subagent/);
-    assert.equal((yield* host.session.get({ sessionID: parent.id })).outcome, "succeeded");
+    assert.equal((yield* host.session.get({ sessionID: parent.id })).outcome, "interrupted");
     yield* host.session.prompt({ sessionID: child.id, text: "A second bounded assignment." });
     yield* host.session.wait({ sessionID: child.id }).pipe(Effect.timeout("5 seconds"));
     const childHistory = JSON.stringify(yield* host.session.context({ sessionID: child.id }));
     assert.match(childHistory, /child-in-flight/);
     assert.match(childHistory, /A second bounded assignment/);
+    yield* host.session.wait({ sessionID: parent.id }).pipe(Effect.timeout("5 seconds"));
+    assert.equal((yield* host.session.get({ sessionID: parent.id })).outcome, "interrupted");
   })));
 });

@@ -1,58 +1,34 @@
 # V2 tooling decisions
 
-Rings remains a native Effect server plugin. It uses public transforms, hooks,
-permission assertions and session APIs, with the embedded SDK only for isolated
-tests. It does not require an MCP coordinator, a second daemon, or an OpenCode
-fork.
+Rings is a thin native Effect server plugin built on OpenCode's public session,
+tool, command, and permission APIs. No sidecar daemon, custom filesystem layer,
+or OpenCode fork is used.
 
 ## Decisions
 
-- **Authorization:** `options.permission` is a catalog label, not a substitute
-  for `ctx.permission.assert`. Custom tools assert their own actions; file tools
-  also assert native read/edit resources. Delegation authorizes the caller's
-  file scope before creating the worker. Native denial feedback, control-flow
-  defects and interruption must not be flattened into successful replies.
-- **Execution:** Keep the synchronous, explicitly linked worker. The native
-  child lifecycle test confirms completion can wake a stopped parent. Scaling
-  to asynchronous native children requires a deliberate change to that contract.
-- **Editing:** Retain the strict custom boundary rather than assuming native
-  permissions alone reproduce protected-path, exact-file, UTF-8, size and link
-  checks. Add separate read-only references, targeted edits and stale-write
-  detection. Native editing remains available to One Ring. Native formatters
-  are not invoked by the custom tools; the owner must arrange final checks.
-- **Coordination:** Add only a bounded, opt-in vertical slice. Keep conversations
-  in sessions and versioned decision state in plugin storage. No automatic
-  restart recovery or exactly-once side-effect claim.
-- **Presentation:** Defer typed RPC and a TUI status panel until the flow proves
-  useful. RPC is the preferred shared contract when a UI or external client
-  exists; an external application should use `@opencode/client`, not embed
-  another server merely to connect.
-- **Dependencies:** Keep host-supplied Effect/plugin peers and pinned development
-  dependencies. `src/compatibility.ts` owns the tested-version evidence and
-  admission policy. A newer app-version label in a pinned SDK test does not
-  establish actual newer-release compatibility.
+- Keep full Build parity: native file, shell, and subagent tools stay untouched.
+- Let OpenCode sessions own history, outcomes, parent links, and usage metrics.
+- Keep delegation lightweight: `{ owner, task }` metadata on native child
+  sessions, with optional `files`, `references`, and `checks` as working notes.
+- Keep coordination advisory: `rings_plan` shares goals, plans, and notes;
+  `rings_review` reuses Nenya/Vilya/Narya sessions per controller;
+  `rings_resolve` spawns fresh Wizards. Nothing blocks native tools.
+- Propagate Stop to owned descendants and prevent child completion from waking a
+  stopped parent.
 
-## Evidence and next gate
+See [differences from Build](limitations.md) for exact retained controls.
 
-Tests use a local scripted provider with no paid inference. They exercise
-approval/rejection before side effects, scope, editing, Stop, native child
-notifications, follow-up context, installed-package loading, dispute transitions,
-and durable state after host reload. Run `npm run verify` for current,
-source-fingerprinted evidence.
+## Evidence
 
-Before expanding roles or concurrency, run explicitly authorized real-model
-comparisons of native direct work, optional delegation, and the coordination
-slice. Measure correctness, total owner/worker/reviewer/Wizard tokens, elapsed
-time, and human interventions. Token savings and good model judgment are not
-established by deterministic transport tests.
+Run `npm run verify` to check documentation links, unit tests, and embedded SDK
+integration tests against a local scripted provider. Use
+[scenarios](scenarios.md) for real-model comparisons against native Build.
 
 ## V2 references
 
 - [Plugin architecture](https://opencode.ai/docs/build/plugins/)
-- [Effect lifecycle and runtime dependencies](https://opencode.ai/docs/build/plugins/effect/)
+- [Effect plugins](https://opencode.ai/docs/build/plugins/effect/)
 - [Server hooks and permissions](https://opencode.ai/docs/build/plugins/server/)
 - [Native tools and subagents](https://opencode.ai/docs/tools/)
 - [Permission rules](https://opencode.ai/docs/permissions/)
-- [Typed RPC](https://opencode.ai/docs/build/plugins/rpc/)
-- [Network client](https://opencode.ai/docs/build/client/)
 - [Embedded SDK](https://opencode.ai/docs/build/sdk/)

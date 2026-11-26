@@ -1,80 +1,59 @@
 # Wizards and disputes
 
-This walkthrough expands the [README's Wizard rules](../README.md#wizards-unbiased-tie-breakers)
-using the offline notes example from [work-hierarchy.md](work-hierarchy.md).
-It illustrates the full intended human-on-the-loop policy. The current
-[bounded coordination slice](coordination.md) implements only a subset.
+This walkthrough uses the offline notes example from
+[work-hierarchy.md](work-hierarchy.md). It illustrates advisory disagreement,
+not a blocking policy.
 
-## Scenario: S2 sync compatibility deadlock
+## Scenario
 
-The user sets the goal: make the notes app usable offline and synchronize
-edits when connectivity returns.
-The S2 Dwarven owner proposes adding a V0.1 compatibility wrapper so older sync
-payloads keep working during rollout.
+The user wants offline notes with reliable synchronization after reconnection.
+An owner proposes a compatibility wrapper for V0.1 synchronization payloads.
 
-**Nenya** files a structured objection:
+Nenya identifies a concern:
 
-| Field | Value |
+| Item | Finding |
 |---|---|
-| Protected property | Simplicity of synchronization and conflict recovery. |
-| Evidence | The wrapper duplicates payload parsing and adds a second state path across sync code. |
-| Consequence | Conflicting edits become harder to recover and verify under S2. |
-| Resolution conditions | Cite an active V0.1 caller that requires compatibility, or remove the wrapper. |
+| Valuable property | Simple synchronization and understandable conflict recovery. |
+| Evidence | The wrapper duplicates parsing and introduces another state path. |
+| Consequence | Recovery becomes harder to reason about and test. |
+| Possible resolution | Find an active V0.1 caller, or remove the wrapper. |
 
-The S2 owner argues that older clients might still send V0.1 payloads and keeps
-the wrapper in the plan.
-Direct resolution stalls.
-The harness invokes one fresh, read-only **Wizard** instead of pausing for the
-human.
+The owner thinks older clients might still need the wrapper.
+A fresh Wizard can investigate that disputed assumption.
 
-## Round 1: ground-truth audit
+## Investigation
 
-The Wizard inspects the user's goal, the S2 proposal, Nenya's objection, and the
-scoped repository files.
-It finds zero V0.1 references in application code or tests.
+The Wizard reads callers, schemas, tests, and relevant history.
+It can use native investigation tools and checks.
+Suppose it finds no active V0.1 consumer.
 
-- **Side:** `middle-earth`.
-- **Blocking effect:** Bounded hold on the compatibility wrapper. The human is
-  not interrupted.
-- **Counsel (logged in session metadata):** Confirms Nenya's objection and
-  advises the S2 owner to simplify the shared S1/S2 revision contract by
-  removing the wrapper.
-- **`switchCondition`:** Switch to `human` if a cited file, schema, or failing
-  compatibility test proves an active V0.1 consumer exists.
+Its recommendation is to remove the wrapper.
+It explains the evidence and states that proof of an active V0.1 consumer would
+change the recommendation.
 
-## Round 2: two autonomous paths
+No tool is blocked. No human approval is required merely because agents disagree.
 
-Prose pushback from S2 cannot re-invoke the Wizard.
-The harness requires a concrete `plan_delta` or `evidence_delta`.
+## Revised evidence
 
-1. **Path A (`plan_delta`):** The S2 owner drops the wrapper and updates the
-   S1/S2 contract. Nenya's resolution condition is met directly; work continues
-   with zero extra Wizard tokens.
-2. **Path B (`evidence_delta`):** The S2 owner locates an active mobile export
-   fixture (`schemas/v01-sync.json`) that fails without V0.1 support. The
-   harness runs Round 2. The Wizard inspects the fixture, **switches from
-   `middle-earth` to `human`**, records the invalidated premise, and lifts the
-   hold. S2 proceeds within existing permissions, and the Wizard sends one
-   brief, unsolicited, non-blocking notice directly to the human citing the
-   fixture and the remaining simplicity tradeoff.
+The owner can accept the recommendation and simplify the implementation.
+It can also investigate further.
 
-## Additional tie-break cases
+Suppose it finds an active mobile export fixture that needs V0.1 support.
+A new Wizard investigation can examine that evidence and recommend a smaller
+compatibility path. Record which earlier assumption was invalidated in the
+shared plan notes (`rings_plan`).
 
-- **Three disagree with each other:** If Nenya favors deleting a shared layer
-  for simplicity while Narya warns that deletion fractures module boundaries, a
-  fresh Wizard inspects actual callers and picks the side backed by evidence so
-  work continues without waiting on the human.
-- **Rare builder advisory (the Nine):** While aligned with `middle-earth`, a
-  Wizard may inject at most one read-only hazard notice into a builder's task
-  when it cites a concrete invariant risk inside that builder's exact file
-  scope (for example, warning T10 about a revision field assumption in S1's
-  storage module). The notice cannot widen file scope or override human intent.
+Useful re-evaluation comes from a test result, a newly found caller, or a
+meaningful plan revision.
 
-## Resolution summary
+## Human involvement
 
-| Outcome | Blocking effect | Routing | Human interrupted? |
-|---|---|---|---|
-| Direct agreement | Cleared or revised directly | One Ring / Dwarf and the Three | No (0 Wizard tokens) |
-| Wizard joins `human` | Hold lifted within existing permissions | Unsolicited, non-blocking notice to human | No (on-the-loop visibility) |
-| Wizard joins `middle-earth` | Bounded hold for autonomous rework | Counsel to the Three, owning Dwarf, and seldomly one capped Nine notice | No (logged in session metadata) |
-| Round 2 deadlock or scope expansion | Execution pauses on the contested boundary | Compact decision packet to human | Yes (rare safety valve) |
+Ask the human if the decision is a product tradeoff the agents cannot determine.
+For example, removing support for an active client may require the user's
+judgment. Do not ask the human to approve each routine implementation revision.
+
+Nenya, Vilya, and Narya can disagree. Their purposes differ.
+A Wizard adds independent investigation; it does not gain authority over
+permissions, file access, or user intent.
+
+See [coordination](coordination.md) for tools and reviewer lifetimes.
