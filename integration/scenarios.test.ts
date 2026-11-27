@@ -380,3 +380,138 @@ test("Scenario 3 (sync): Vilya advisory review drives shift-after-ack worker fix
   assert.equal(await readFile(join(f.directory, "PROJECT.md"), "utf8"), originalProject);
   assert.equal(await readFile(join(f.directory, "sync.test.mjs"), "utf8"), originalTests);
 });
+
+test("worker prose-only check report omits shell transcript on handoff; controller requests sessionID rework", { timeout: 30000 }, async () => {
+  const done = Deferred.makeUnsafe<void>();
+
+  const script = chain({
+    "ash-nazg": [
+      {
+        calls: [
+          {
+            name: "subagent",
+            arguments: {
+              agent: "rings-worker",
+              description: "Fix sync queue",
+              prompt: "Fix sync.mjs so flush retains unacknowledged edits and verify with sync.test.mjs.",
+            },
+          },
+        ],
+      },
+      { text: "Waiting for worker." },
+      {
+        expect: ({ lastUserText, input }) => {
+          const serialized = JSON.stringify(input);
+          assert.match(lastUserText, /Queue flush check passed/);
+          // OpenCode only forwards the worker's final assistant prose, never its private shell transcript.
+          assert.doesNotMatch(serialized, /--test-name-pattern/);
+          assert.doesNotMatch(serialized, /# pass 1\b/);
+        },
+        calls: (turn) => {
+          const match = /ses_[A-Za-z0-9]+/.exec(JSON.stringify(turn.input));
+          assert.ok(match, "Expected child sessionID in parent conversation history");
+          return [
+            {
+              name: "subagent",
+              arguments: {
+                agent: "rings-worker",
+                sessionID: match[0],
+                description: "Rework: cite full check results",
+                prompt: "Your report omitted the check command and pass-fail counts. Run the full sync.test.mjs suite, fix any failing retention tests, and report the exact command and pass-fail counts.",
+              },
+            },
+          ];
+        },
+      },
+      { text: "Waiting for worker rework." },
+      {
+        onStart: () => Effect.runSync(Deferred.succeed(done, undefined)),
+        expect: ({ lastUserText }) => {
+          assert.match(lastUserText, /node --test --test-reporter=tap sync\.test\.mjs/);
+          assert.match(lastUserText, /5 pass, 0 fail/);
+        },
+        text: "Verified concrete check evidence (5 pass, 0 fail); delivery complete.",
+      },
+    ],
+    "rings-worker": [
+      {
+        calls: [
+          {
+            name: "shell",
+            arguments: {
+              command: `env -u NODE_TEST_CONTEXT ${process.execPath} --test --test-reporter=tap --test-name-pattern="^successful flush sends in order and empties the queue$" sync.test.mjs`,
+            },
+          },
+        ],
+      },
+      {
+        expect: ({ lastToolOutputs }) => {
+          assert.match(lastToolOutputs[0]?.output ?? "", /# pass 1\b/);
+        },
+        text: "Queue flush check passed; implementation looks ready.",
+      },
+      {
+        expect: ({ userMessages }) => {
+          assert.equal(userMessages.length, 2, "Rework continues in the existing worker session");
+        },
+        calls: [
+          {
+            name: "shell",
+            arguments: {
+              command: `env -u NODE_TEST_CONTEXT ${process.execPath} --test --test-reporter=tap sync.test.mjs`,
+            },
+          },
+        ],
+      },
+      {
+        expect: ({ lastToolOutputs }) => {
+          const out = lastToolOutputs[0]?.output ?? "";
+          assert.match(out, /# pass 2\b/);
+          assert.match(out, /# fail 3\b/);
+        },
+        calls: [{ name: "write", arguments: { path: "sync.mjs", content: fixedSyncImpl } }],
+      },
+      {
+        calls: [
+          {
+            name: "shell",
+            arguments: {
+              command: `env -u NODE_TEST_CONTEXT ${process.execPath} --test --test-reporter=tap sync.test.mjs`,
+            },
+          },
+        ],
+      },
+      {
+        expect: ({ lastToolOutputs }) => {
+          const out = lastToolOutputs[0]?.output ?? "";
+          assert.match(out, /# pass 5\b/);
+          assert.match(out, /# fail 0\b/);
+        },
+        text: "Ran `node --test --test-reporter=tap sync.test.mjs`: 5 pass, 0 fail (ordered flush, first-send failure retention, partial-ack retry, mid-flush append, empty queue).",
+      },
+    ],
+  });
+
+  const f = await fixture(script.fetch, { scenario: "sync" });
+  await Effect.runPromise(Effect.scoped(Effect.gen(function*(): Effect.fn.Return<void, unknown, Scope.Scope> {
+    const host = yield* f.host;
+    const owner = yield* host.session.create({
+      agent: ownerAgent,
+      model: roleModel("ash-nazg"),
+      location: location(f.directory),
+    });
+    yield* host.session.prompt({
+      sessionID: owner.id,
+      text: "Fix offline edit synchronization and verify retention on failure.",
+    });
+    yield* Deferred.await(done).pipe(Effect.timeout("15 seconds"));
+    yield* host.session.wait({ sessionID: owner.id }).pipe(Effect.timeout("5 seconds"));
+    const sessions = (yield* host.session.list({ directory: AbsolutePath.make(f.directory) })).data as Session.Info[];
+    const workers = sessions.filter((s) => s.parentID === owner.id && s.agent === "rings-worker");
+    assert.equal(workers.length, 1, "Rework must reuse the single worker session");
+    yield* host.session.wait({ sessionID: workers[0]!.id }).pipe(Effect.timeout("5 seconds"));
+    script.assertComplete();
+  })));
+
+  assert.equal(await readFile(join(f.directory, "sync.mjs"), "utf8"), fixedSyncImpl);
+});

@@ -74,9 +74,12 @@ test("completion guidance reaches the intended roles through native model contex
       assert.match(context, /Distinguish a failed check from missing evidence/);
       assert.match(context, /Use relevant existing evidence for the current integrated code/);
       assert.match(context, /Do not repeat a sufficient check merely because another agent ran it/);
+      assert.match(context, /cites the exact command, pass-fail result, and exercised behavior/);
       assert.match(context, /Do not expand the user's requirements or permissions/);
       if (agent === "ash-nazg") assert.match(context, /including when you work without subagents/);
-      if (agent === "rings-worker") assert.match(context, /Report what each check exercised/);
+      if (agent === "rings-worker") {
+        assert.match(context, /Report each check command, its pass-fail result, what each check exercised/);
+      }
       if (agent === "rings-owner") assert.match(context, /Compare worker evidence with the assigned outcome/);
     }
   })));

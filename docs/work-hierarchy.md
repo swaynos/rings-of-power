@@ -76,8 +76,8 @@ If yes, inspect the missing behavior or report it as unverified.
 Use relevant existing evidence for the current integrated code.
 Do not repeat a sufficient check merely because another agent ran it.
 
-- A worker reports what each check exercised and any required behavior that remains unverified.
-- An owner compares worker evidence with the assigned outcome.
+- A worker reports each check command, its pass-fail result, what each check exercised, and any required behavior that remains unverified.
+- An owner compares worker evidence with the assigned outcome and requests a check when concrete command results are missing.
 - Ash nazg compares the evidence with the user's goal, including during direct work.
 
 For example, the [sync starter](../examples/scenarios/sync/PROJECT.md) passes its successful-send test.

@@ -23,7 +23,7 @@ export interface ParsedTurn {
 
 export interface Step {
   expect?: (turn: ParsedTurn) => void;
-  calls?: readonly ToolCall[];
+  calls?: readonly ToolCall[] | ((turn: ParsedTurn) => readonly ToolCall[]);
   text?: string;
   onStart?: (turn: ParsedTurn) => void;
   holdUntil?: Deferred.Deferred<void> | Promise<void>;
@@ -241,8 +241,21 @@ export function chain(scripts: Record<string, ActorScript>) {
       await waitWithAbort(step.holdUntil, request.signal);
     }
 
+    let resolvedCalls: readonly ToolCall[] | undefined;
+    if (typeof step.calls === "function") {
+      try {
+        resolvedCalls = step.calls(turn);
+      } catch (err) {
+        const base = toError(err);
+        const annotated = new Error(`[${actor.name} turn #${stepIndex + 1}] ${base.message}`, { cause: base });
+        throw recordError(annotated);
+      }
+    } else {
+      resolvedCalls = step.calls;
+    }
+
     return fixtureTurnResponse(++responseIndex, {
-      calls: step.calls,
+      calls: resolvedCalls,
       text: step.text,
       model: turn.model,
     });
