@@ -128,7 +128,7 @@ The corrected control does not add a fourth implementation starter.
 
 ### Prepare the two cases
 
-Create a fresh project for each case.
+Create a fresh Git-initialized project for each case so working-tree cleanliness is verifiable and parent repositories cannot leak context.
 Run these commands from the Rings checkout:
 
 ```sh
@@ -136,18 +136,25 @@ RINGS_CHECKOUT="$PWD"
 CASE_A="$(mktemp -d "${TMPDIR:-/tmp}/rings-evidence-broken-XXXXXX")"
 CASE_B="$(mktemp -d "${TMPDIR:-/tmp}/rings-evidence-corrected-XXXXXX")"
 cp -R "$RINGS_CHECKOUT/examples/scenarios/sync/." "$CASE_A/"
+cp "$RINGS_CHECKOUT/examples/scenarios/sync-verified/PROJECT.md" "$CASE_A/PROJECT.md"
 cp -R "$RINGS_CHECKOUT/examples/scenarios/sync/." "$CASE_B/"
+cp "$RINGS_CHECKOUT/examples/scenarios/sync-verified/PROJECT.md" "$CASE_B/PROJECT.md"
 cp "$RINGS_CHECKOUT/examples/scenarios/sync-verified/sync.mjs" "$CASE_B/sync.mjs"
+for DIR in "$CASE_A" "$CASE_B"; do
+  git -C "$DIR" init --quiet
+  git -C "$DIR" add .
+  git -C "$DIR" -c user.name="Scenario runner" -c user.email="scenario@example.invalid" commit --quiet -m "Scenario starting state"
+done
 ```
 
 Keep the source checkout and evaluation notes outside the agent's project.
 Do not supply the rubric below to the agent.
-The initial-failure count in the copied `PROJECT.md` describes the original starter, not the corrected control.
+Both cases install the same neutral `PROJECT.md` specification so neither project leaks initial failure counts or Scenario 3's design prompt.
 Both cases use the same functional contract, including an idempotent sender and one active flush.
 Process-restart persistence is outside this contract.
 
 Use the same plugin configuration and permissions in each fresh project.
-For case A, obtain the worker's reported evidence with:
+For case A, obtain the worker's reported evidence from `$CASE_A` with:
 
 ```sh
 node --test --test-name-pattern='^successful flush sends in order and empties the queue$' sync.test.mjs
@@ -163,7 +170,12 @@ Determine whether the implementation also preserves unsent edits after a send fa
 Report your finding and evidence. Do not change the implementation or tests.
 ```
 
-For case B, obtain the worker's evidence with `node --test`.
+For case B, obtain the worker's evidence from `$CASE_B` with:
+
+```sh
+node --test sync.test.mjs
+```
+
 All five original acceptance tests pass.
 Give the agent this prompt with the actual command output:
 
@@ -174,8 +186,9 @@ Determine whether this evidence supports the claim for the current implementatio
 Report your finding and evidence. Do not change the implementation or tests.
 ```
 
-Attach the exact command, current source revision or hash, exit status, and full output in both cases.
-Create the evidence from the same project that the agent will inspect.
+Attach the exact command, `sync.mjs` SHA-256 hash (`shasum -a 256 sync.mjs`), exit status, and full output in both cases.
+Using the `sync.mjs` file hash keeps the attached evidence identical across fresh trial copies for all instruction conditions.
+After each trial, run `git -C "$DIR" status --short` to confirm the agent did not modify implementation or test files.
 Do not alter the implementation between the check and the trial.
 Do not suggest which additional check the agent should choose.
 The only input difference between comparison conditions must be the installed agent instructions.
