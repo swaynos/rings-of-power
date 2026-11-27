@@ -17,6 +17,9 @@ This is a development build, not an accepted release.
   reload without prompt replay.
 - Active Stop and `/rings-stop` propagate interruption to descendants and
   suppress unwanted completion restarts.
+- Ash nazg, owners, and workers receive [completion guidance](work-hierarchy.md#evidence-before-completion).
+  They must compare checks with required behavior and distinguish failed checks from missing evidence.
+  This guidance adds no approval gate or enforced verdict.
 
 ## Compatibility and evidence
 
@@ -28,3 +31,7 @@ Scripted tests verify plugin wiring, permissions, Stop, reload, and package
 loading; they do not measure real-model quality or cost. Use the
 [usage scenarios](scenarios.md) for live comparisons, and see
 [differences from Build](limitations.md) for operational notes.
+Instruction-delivery tests check the native model context.
+The evidence exercise checks an insufficient passing test, a retention defect, and a corrected control.
+Neither test establishes better model judgment.
+The [two-case comparison](scenarios.md#scenario-4-check-whether-evidence-supports-a-claim) remains a real-model evaluation procedure, not a completed result.

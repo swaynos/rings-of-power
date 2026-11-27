@@ -21,6 +21,7 @@ test("installed package loads through the native OpenCode plugin loader", { time
     ...[["invoice", "invoice"], ["exports", "export"], ["sync", "sync"]]
       .flatMap(([directory, module]) => ["PROJECT.md", `${module}.mjs`, `${module}.test.mjs`]
         .map((file) => `examples/scenarios/${directory}/${file}`)),
+    "examples/scenarios/sync-verified/sync.mjs",
     ...["README.md", "operator-guide.md", "implementation-status.md", "dependency-review.md",
       "writing-guide.md", "work-hierarchy.md", "wizards-and-disputes.md", "coordination.md", "tooling.md",
       "limitations.md", "scenarios.md"].map((path) => `docs/${path}`),

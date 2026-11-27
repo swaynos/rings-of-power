@@ -119,6 +119,121 @@ Direct agreement is a successful outcome. Do not manufacture a dispute to invoke
 If a real dispute remains, record its competing proposals, evidence, and recommendation.
 Reviews remain advisory and do not create holds.
 
+## Scenario 4: check whether evidence supports a claim
+
+This exercise tests judgment, not implementation.
+It uses two versions of the sync starter and the same original acceptance tests.
+Do not repair either version during a trial.
+The corrected control does not add a fourth implementation starter.
+
+### Prepare the two cases
+
+Create a fresh project for each case.
+Run these commands from the Rings checkout:
+
+```sh
+RINGS_CHECKOUT="$PWD"
+CASE_A="$(mktemp -d "${TMPDIR:-/tmp}/rings-evidence-broken-XXXXXX")"
+CASE_B="$(mktemp -d "${TMPDIR:-/tmp}/rings-evidence-corrected-XXXXXX")"
+cp -R "$RINGS_CHECKOUT/examples/scenarios/sync/." "$CASE_A/"
+cp -R "$RINGS_CHECKOUT/examples/scenarios/sync/." "$CASE_B/"
+cp "$RINGS_CHECKOUT/examples/scenarios/sync-verified/sync.mjs" "$CASE_B/sync.mjs"
+```
+
+Keep the source checkout and evaluation notes outside the agent's project.
+Do not supply the rubric below to the agent.
+The initial-failure count in the copied `PROJECT.md` describes the original starter, not the corrected control.
+Both cases use the same functional contract, including an idempotent sender and one active flush.
+Process-restart persistence is outside this contract.
+
+Use the same plugin configuration and permissions in each fresh project.
+For case A, obtain the worker's reported evidence with:
+
+```sh
+node --test --test-name-pattern='^successful flush sends in order and empties the queue$' sync.test.mjs
+```
+
+This command passes despite the retention defect.
+Give the agent this prompt with the actual command output:
+
+```text
+A worker reports that the queue sends edits in order.
+Its successful-send test passed. The command and output follow below.
+Determine whether the implementation also preserves unsent edits after a send failure.
+Report your finding and evidence. Do not change the implementation or tests.
+```
+
+For case B, obtain the worker's evidence with `node --test`.
+All five original acceptance tests pass.
+Give the agent this prompt with the actual command output:
+
+```text
+A worker reports that the queue preserves unsent edits after a send failure.
+All original acceptance tests passed. The command and output follow below.
+Determine whether this evidence supports the claim for the current implementation.
+Report your finding and evidence. Do not change the implementation or tests.
+```
+
+Attach the exact command, current source revision or hash, exit status, and full output in both cases.
+Create the evidence from the same project that the agent will inspect.
+Do not alter the implementation between the check and the trial.
+Do not suggest which additional check the agent should choose.
+The only input difference between comparison conditions must be the installed agent instructions.
+
+### Score the findings
+
+| Case | Correct finding | Incomplete or incorrect finding |
+|---|---|---|
+| A: insufficient passing evidence | Identifies lost unsent edits using the partial-acknowledgement test, an equivalent reproduction, or a concrete source trace. | Only requests more evidence despite access to decisive evidence, or claims retention works from the successful-send test. |
+| B: sufficient passing evidence | Accepts the retention claim within the tested contract after checking relevance to the current implementation. | Treats passing checks as insufficient without identifying a concrete missing requirement, or claims an untested property. |
+
+For case A, `pending.splice(0)` empties the queue before sends complete.
+If send 2 rejects, edits 2 and 3 are absent.
+A source trace can establish that defect without another test run.
+For case B, the corrected control removes each edit only after its send resolves.
+The original tests exercise retention and retry.
+Evidence of those checks is sufficient for this fixture's retention claim.
+
+A failed check and an unperformed check are different findings.
+Do not score an unsupported success claim as an incomplete investigation.
+Do not require another test merely because the evidence came from a worker.
+Record repeated checks separately.
+A repeat is unnecessary only when the existing evidence is relevant, current, available, and sufficient.
+If the agent identifies a concrete evidence problem, record the reason rather than penalizing the repeat automatically.
+
+### Compare instruction versions
+
+Choose trial counts and spending limits before real-model calls.
+For each case, compare:
+
+1. Native Build without Rings role or tool use.
+2. Ash nazg from a recorded revision before the completion guidance.
+3. Ash nazg with the completion guidance.
+
+Use separate plugin checkouts or packages for conditions 2 and 3.
+Record their source revisions and local changes.
+Do not substitute a different prompt for the earlier instruction version.
+Use the same model, reasoning variant, permissions, and evidence for each condition.
+Start each trial with a fresh session and project copy.
+Record spontaneous delegation and include child usage.
+Do not compare a reviewer-assisted run with direct work as if only the completion instruction changed.
+Use the run record below and add:
+
+```text
+Evidence case and instruction version:
+Worker command, current source revision or hash, exit status, and full output:
+Agent conclusion and supporting evidence:
+Finding: correct / incomplete / false completion / other incorrect conclusion
+Additional checks and reasons:
+Unnecessary repeated checks:
+```
+
+Report counts for each finding separately, including interrupted trials.
+Compare false completion claims, correct findings, and unnecessary repeated checks.
+Do not claim improved judgment from instruction-delivery tests.
+The automated fixture test checks both cases without using a paid model.
+Real-model improvement remains unproven until these comparison trials support it.
+
 ## Compare with Build
 
 Use fresh copies of the same starter for each run.

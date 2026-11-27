@@ -65,3 +65,41 @@ The task list is a starting point, not a prediction of everything the work will
 require. Owners revise it as they learn.
 The One Ring coordinates their outcomes and establishes whether the combined
 result satisfies the user's goal.
+
+### Evidence before completion
+
+Before claiming a requirement is met, ask:
+
+> Could this check pass while the required behavior still fails?
+
+If yes, inspect the missing behavior or report it as unverified.
+Use relevant existing evidence for the current integrated code.
+Do not repeat a sufficient check merely because another agent ran it.
+
+- A worker reports what each check exercised and any required behavior that remains unverified.
+- An owner compares worker evidence with the assigned outcome.
+- Ash nazg compares the evidence with the user's goal, including during direct work.
+
+For example, the [sync starter](../examples/scenarios/sync/PROJECT.md) passes its successful-send test.
+That test does not exercise a failed send.
+The partial-acknowledgement test exposes lost edits in the same implementation.
+The passing result is correct, but it does not establish retention after a failure.
+
+Distinguish three findings in ordinary language:
+
+| Finding | Example |
+|---|---|
+| Relevant check passed | After send 2 failed, edits 2 and 3 remained. A retry sent both edits. |
+| Relevant check failed | After send 2 failed, the queue lost edits 2 and 3. |
+| Evidence is insufficient | Successful delivery passed. Retention after a failed send remains unverified. |
+
+These examples are not required report fields.
+Missing evidence does not prove a defect.
+An observed defect needs repair when repair is part of the assignment.
+After repair, repeat the affected check.
+If a relevant check cannot run within the user's permissions, report that limit.
+Do not expand the user's requirements to investigate unrelated failure conditions.
+
+This guidance adds no tool, approval gate, automatic evaluator, or new reviewer duty.
+Instructions cannot guarantee correct model judgment.
+The [evidence exercise](scenarios.md#scenario-4-check-whether-evidence-supports-a-claim) separates instruction delivery from real-model evaluation.

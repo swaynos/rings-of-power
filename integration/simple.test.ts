@@ -54,6 +54,34 @@ test("Ash nazg and Build retain the same native tool catalog", { timeout: 30000 
   })));
 });
 
+test("completion guidance reaches the intended roles through native model context, not Build or advisors", { timeout: 30000 }, async () => {
+  const contexts: string[] = [];
+  const f = await fixture(async (body) => {
+    contexts.push(JSON.stringify(body));
+    return response(contexts.length);
+  });
+  await Effect.runPromise(Effect.scoped(Effect.gen(function*(): Effect.fn.Return<void, unknown, Scope.Scope> {
+    const host = yield* f.host;
+    for (const agent of ["build", "ash-nazg", ...roleAgents]) {
+      const session = yield* host.session.create({ agent: Agent.ID.make(agent), model, location: location(f.directory) });
+      yield* host.session.prompt({ sessionID: session.id, text: "Report what you can establish about the assignment." });
+      yield* host.session.wait({ sessionID: session.id }).pipe(Effect.timeout("5 seconds"));
+      assert.equal(contexts.length, 1, `${agent} must produce one scripted model request`);
+      const context = contexts.pop()!;
+      const receivesGuidance = ["ash-nazg", "rings-worker", "rings-owner"].includes(agent);
+      assert.equal(context.includes("Could this check pass while the required behavior still fails?"), receivesGuidance, agent);
+      if (!receivesGuidance) continue;
+      assert.match(context, /Distinguish a failed check from missing evidence/);
+      assert.match(context, /Use relevant existing evidence for the current integrated code/);
+      assert.match(context, /Do not repeat a sufficient check merely because another agent ran it/);
+      assert.match(context, /Do not expand the user's requirements or permissions/);
+      if (agent === "ash-nazg") assert.match(context, /including when you work without subagents/);
+      if (agent === "rings-worker") assert.match(context, /Report what each check exercised/);
+      if (agent === "rings-owner") assert.match(context, /Compare worker evidence with the assigned outcome/);
+    }
+  })));
+});
+
 test("builder spawned via native subagent discovers files, runs checks, and accepts plain-text rework", { timeout: 60000 }, async () => {
   let requests = 0; let workerStep = 0;
   const actions: Array<{ name: string; arguments: unknown }> = [
