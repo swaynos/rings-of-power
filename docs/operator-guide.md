@@ -40,29 +40,26 @@ Fix the invoice discount calculation. Keep the public API unchanged.
 Investigate, implement, and run relevant checks.
 ```
 
-Ash nazg can work directly or delegate through native subagents or `tools.rings`:
+Ash nazg can work directly, delegate bounded tasks or sub-goals through native
+`subagent` (`rings-worker`, `rings-owner`, `rings-wizard`), and consult
+persistent Elven reviewers through `tools.rings.review`:
 
 ```js
-return await tools.rings.delegate({
-  task: "Correct invoice discounts and add relevant regression tests."
+return await tools.rings.review({
+  perspective: "vilya",
+  prompt: "Check whether invoice discount edge cases hold before tax."
 })
 ```
 
-Join background work when its result is needed:
-
-```js
-return await tools.rings.wait({ sessionID: "ses_..." })
-```
-
-Pass `sessionID` back to `delegate` for rework in the same session. Optional
-`files`, `references`, and `checks` are working notes, not restrictions.
-See [coordination](coordination.md) for `rings_plan`, `rings_review`, and
-`rings_resolve`, and [scenarios](scenarios.md) for starter projects.
+Pass `sessionID` to native `subagent` when continuing an owner or requesting
+rework in the same builder session.
+See [coordination](coordination.md) for reviewer lifetimes and Wizard
+investigations, and [scenarios](scenarios.md) for starter projects.
 
 ## Status and Stop
 
 - `/rings-doctor` reports plugin capabilities and runtime version with zero model calls.
-- `/rings-status` reports owned sessions, native outcomes, and token/cost usage.
+- Native OpenCode session views report child sessions, outcomes, and token/cost usage.
 - Native Stop on an active controller interrupts owned descendants and suppresses
   child-completion restarts until you send a new prompt.
 - `/rings-stop` cancels owned descendants when the controller is already idle.

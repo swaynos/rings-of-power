@@ -10,8 +10,8 @@ and describes the intended architecture.
 |---|---|
 | Explicit user goal | Make the notes app usable without an internet connection, with edits synchronized when connectivity returns. |
 
-`/rings-goal` is an optional Rings command, not a native `/goal` integration.
-Use `rings-owner` assignments for independent outcomes. Their task structures
+Ordinary plain-text prompts supply the goal directly; native `/goal` integration has not been established.
+Use `rings-owner` assignments via native `subagent` for independent outcomes. Their task structures
 and file lists can change as investigation proceeds.
 
 ## Sub-goals

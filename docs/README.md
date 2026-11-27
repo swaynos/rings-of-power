@@ -7,7 +7,7 @@
 - [Wizards and disputes](wizards-and-disputes.md): human-on-the-loop tie-breaking,
   evidence-based recommendations and revised conclusions.
 - [Operator guide](operator-guide.md): install, work, delegate, and stop.
-- [Open-ended coordination](coordination.md): owners, shared plans, reviewers, and advisory Wizards.
+- [Open-ended coordination](coordination.md): owners, builders, persistent reviewers, and advisory Wizards.
 - [Differences from Build](limitations.md): retained controls, reasons, and operational gaps.
 - [Usage and evaluation scenarios](scenarios.md): runnable starter projects, acceptance checks, and real-model run records.
 - [V2 tooling decisions](tooling.md): architecture, evidence, and the next evaluation gate.

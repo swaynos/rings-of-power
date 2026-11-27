@@ -40,8 +40,8 @@ It can also investigate further.
 
 Suppose it finds an active mobile export fixture that needs V0.1 support.
 A new Wizard investigation can examine that evidence and recommend a smaller
-compatibility path. Record which earlier assumption was invalidated in the
-shared plan notes (`rings_plan`).
+compatibility path. Record which earlier assumption was invalidated when
+commissioning follow-up work or reviews.
 
 Useful re-evaluation comes from a test result, a newly found caller, or a
 meaningful plan revision.

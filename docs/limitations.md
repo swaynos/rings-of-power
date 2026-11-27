@@ -8,10 +8,10 @@ review hold.
 
 | Control | Exact effect | Reason | How to proceed |
 |---|---|---|---|
-| Internal role visibility | Only `ash-nazg` is human-selectable; the six `rings-*` roles are hidden subagents. | One clear human entry point. | Delegate through `tools.rings` or by agent ID. |
-| Native permissions | `rings_delegate` checks caller delegation permission and forwards session-level rules to new child sessions. | Delegation should respect configured session and `rings_delegate` rules. | Configure global, agent, or session rules in OpenCode as usual. |
+| Internal role visibility | Only `ash-nazg` is human-selectable; the six `rings-*` roles are hidden subagents. | One clear human entry point. | Delegate through native `subagent` by agent ID or consult reviewers with `tools.rings.review`. |
+| Native permissions | Native `subagent` enforces OpenCode rules; `tools.rings.review` asserts `subagent` permission for `rings-<perspective>` and forwards caller session rules when creating a reviewer session. | Reviews and subagents must respect configured OpenCode permissions. | Configure global, agent, or session rules in OpenCode as usual. |
 | Stop state | Stopping a controller interrupts owned descendants and blocks child-completion wakeups until a new prompt arrives. | Stop should stop background work rather than immediately waking the parent. | Send a new prompt to resume, or run `/rings-stop` when a controller is idle. |
-| Assignment ownership | `rings_wait` and session-continuing `rings_delegate` require a session owned by the caller. | Avoid steering or joining an unrelated session by mistake. | Call from the owning controller or start a new assignment. |
+| Reviewer identity per controller | `tools.rings.review` reuses the perspective session whose `parentID` matches the calling controller. | Preserve enduring Nenya, Vilya, and Narya context within one workflow without leaking across unrelated workflows. | Prompt from the owning controller to continue that perspective's review thread. |
 
 ## Operational notes
 
@@ -24,6 +24,6 @@ review hold.
   rules only on the `build` agent profile, add the same rules to `ash-nazg` (or
   globally) if you want them enforced there too.
 - There is no automatic stalled-job timeout or token budget cap; inspect active
-  sessions with `/rings-status` and stop them when needed.
+  sessions in OpenCode and stop them when needed.
 
 See [usage and evaluation scenarios](scenarios.md) for real-model comparisons.

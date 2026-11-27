@@ -7,12 +7,12 @@ or OpenCode fork is used.
 ## Decisions
 
 - Keep full Build parity: native file, shell, and subagent tools stay untouched.
-- Let OpenCode sessions own history, outcomes, parent links, and usage metrics.
-- Keep delegation lightweight: `{ owner, task }` metadata on native child
-  sessions, with optional `files`, `references`, and `checks` as working notes.
-- Keep coordination advisory: `rings_plan` shares goals, plans, and notes;
-  `rings_review` reuses Nenya/Vilya/Narya sessions per controller;
-  `rings_resolve` spawns fresh Wizards. Nothing blocks native tools.
+- Let OpenCode sessions own history, outcomes, `parentID` links, and usage metrics.
+- Use native `subagent` for fresh `rings-worker` tasks, durable `rings-owner`
+  sub-goals (`subagent_depth >= 2`), `sessionID` rework, and fresh `rings-wizard`
+  dispute investigations.
+- Keep reviews advisory: `tools.rings.review` reuses Nenya, Vilya, and Narya
+  sessions per controller without blocking native tools.
 - Propagate Stop to owned descendants and prevent child completion from waking a
   stopped parent.
 
@@ -20,8 +20,8 @@ See [differences from Build](limitations.md) for exact retained controls.
 
 ## Evidence
 
-Run `npm run verify` to check documentation links, unit tests, and embedded SDK
-integration tests against a local scripted provider. Use
+Run `npm run verify` to execute TypeScript checks, unit tests, embedded SDK
+integration tests against a local scripted provider, and package checks. Use
 [scenarios](scenarios.md) for real-model comparisons against native Build.
 
 ## V2 references

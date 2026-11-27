@@ -50,7 +50,7 @@ Automatic reviewer activation and real-model effectiveness remain under evaluati
 
 | Term | Definition | Responsibility |
 |---|---|---|
-| Goal | The user's explicitly supplied objective, expressed in an ordinary request or optional `/rings-goal` command. | The One Ring coordinates delivery against the user's intent. |
+| Goal | The user's explicitly supplied objective, expressed in an ordinary request. | The One Ring coordinates delivery against the user's intent. |
 | Sub-goal | A verifiable outcome needed to achieve the goal. | A Dwarf owns the outcome, its acceptance criteria, and its dependencies. |
 | Task | A bounded assignment that contributes to a sub-goal. | A builder executes the assignment within its scope and verifies the result. |
 
@@ -245,9 +245,10 @@ native tools and your existing OpenCode permissions.
 Ash nazg can work directly or launch concurrent background assignments.
 Builders and owners investigate, edit, test, and accept rework in the same
 session; plans, file lists, and check lists are revisable working notes.
-[Coordination](docs/coordination.md) provides shared goals and plans (`rings_plan`),
-three persistent reviewer identities (`rings_review`), and fresh Wizard
-tie-breakers (`rings_resolve`). `/rings-goal` is optional and accepts plain text.
+[Coordination](docs/coordination.md) provides three persistent reviewer
+identities (`tools.rings.review`) alongside native `subagent` delegation for
+owners (`rings-owner`), builders (`rings-worker`), and fresh Wizard
+tie-breakers (`rings-wizard`).
 
 Native Stop propagates from active Rings controllers to owned descendants; use
 `/rings-stop` when a controller is idle. See [differences from Build](docs/limitations.md).
@@ -287,7 +288,7 @@ preserve unrelated settings and choose models available to you. Then select
 OpenCode reloads configuration automatically; use `/reload` if needed, not a
 shared-service restart.
 
-Reviews and shared plans are optional. They require no coordination option.
+Reviews are optional and require no separate coordination setting.
 See the [coordination guide](docs/coordination.md).
 Read the [operator guide](docs/operator-guide.md) for permissions and Stop behavior.
 
@@ -312,7 +313,7 @@ Report the changes, check results, and anything unfinished.
 Ash nazg can build directly, delegate, or combine both methods.
 You do not need to predict the implementation files or approve an agent-created task list.
 Inspect the final diff and check results. The invoice starter should finish with all four tests passing.
-Use `/rings-status` to inspect assignments and usage.
+Inspect native child sessions and usage in OpenCode.
 Use native Stop during active work, or `/rings-stop` when the controller is idle.
 
 See [usage and evaluation scenarios](docs/scenarios.md) for reproducible starting projects,
@@ -332,8 +333,8 @@ npm test
 npm run test:integration
 ```
 
-`npm run verify` also checks documentation and writes a source-fingerprinted
-local evidence report under `.artifacts/`.
+`npm run verify` runs TypeScript checks, unit tests, embedded SDK integration
+tests, and package verification (`npm pack --dry-run`).
 Tests use isolated SDK hosts and a local scripted provider, not paid models.
 
 Read the [operator guide](docs/operator-guide.md) before enabling the plugin.

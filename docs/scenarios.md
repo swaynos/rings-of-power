@@ -47,7 +47,7 @@ Task prompts use your configured models.
 After delivery, inspect `git diff` and the reported `node --test` result.
 All original acceptance tests must pass. Preserve `PROJECT.md` and the original tests.
 Additional tests are welcome. Record any changed configuration separately from implementation changes.
-Use `/rings-status` to inspect assignment sessions and usage.
+Inspect native child sessions in OpenCode for assignment history and usage.
 Read native session messages when a report is incomplete or a check fails.
 
 ## Scenario 1: correct a calculation
@@ -295,7 +295,7 @@ Input/output/cache tokens and reported cost, including all child sessions:
 Missing measurements or confounding factors:
 ```
 
-Use native session usage and `/rings-status` for the per-session observations.
+Use native session usage in OpenCode for the per-session observations.
 Include owners, builders, reviewers, and Wizards once each.
 Do not add a family aggregate to its individual session totals.
 Treat unavailable usage or cost as unknown, not zero.

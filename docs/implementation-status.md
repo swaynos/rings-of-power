@@ -8,9 +8,8 @@ This is a development build, not an accepted release.
 - Six internal roles (`rings-worker`, `rings-owner`, `rings-nenya`,
   `rings-vilya`, `rings-narya`, `rings-wizard`) run as hidden subagents with
   native tools.
-- Six `rings` tools (`delegate`, `review`, `resolve`, `wait`, `status`, `plan`)
-  and four commands (`/rings-goal`, `/rings-status`, `/rings-stop`,
-  `/rings-doctor`) cover background work and advisory coordination.
+- One advisory review tool (`tools.rings.review`) and two commands (`/rings-stop`,
+  `/rings-doctor`) complement native `subagent` delegation.
 - Reviewer sessions persist per controller and perspective; Wizard sessions
   start fresh per dispute.
 - Native family links (`parentID`) and native session state persist across
