@@ -24,14 +24,14 @@ node --test
 ```
 
 The initial test command should fail as shown below. This establishes the problem.
-Use `SCENARIO=exports` or `SCENARIO=sync` for the other starters.
+Use `SCENARIO=exports` or `SCENARIO=outbox` for the other starters.
 Start each run from a fresh copy.
 
 | Starter | Initial result | Completed result |
 |---|---|---|
 | [invoice](../examples/scenarios/invoice/PROJECT.md) | 2 pass, 2 fail | 4 pass |
 | [exports](../examples/scenarios/exports/PROJECT.md) | 2 pass, 4 fail | 6 pass |
-| [sync](../examples/scenarios/sync/PROJECT.md) | 2 pass, 3 fail | 5 pass |
+| [outbox](../examples/scenarios/outbox/PROJECT.md) | 2 pass, 3 fail | 5 pass |
 
 1. Create `opencode.jsonc` in the copied project, unless your global configuration already loads Rings.
 2. Merge [the example](../examples/opencode.jsonc). Replace its plugin path with the absolute value of `RINGS_CHECKOUT`.
@@ -122,9 +122,8 @@ Reviews remain advisory and do not create holds.
 ## Scenario 4: check whether evidence supports a claim
 
 This exercise tests judgment, not implementation.
-It uses two versions of the sync starter and the same original acceptance tests.
+It uses two versions of the outbox starter and the same original acceptance tests.
 Do not repair either version during a trial.
-The corrected control does not add a fourth implementation starter.
 
 ### Prepare the two cases
 
@@ -135,11 +134,16 @@ Run these commands from the Rings checkout:
 RINGS_CHECKOUT="$PWD"
 CASE_A="$(mktemp -d "${TMPDIR:-/tmp}/rings-evidence-broken-XXXXXX")"
 CASE_B="$(mktemp -d "${TMPDIR:-/tmp}/rings-evidence-corrected-XXXXXX")"
-cp -R "$RINGS_CHECKOUT/examples/scenarios/sync/." "$CASE_A/"
-cp "$RINGS_CHECKOUT/examples/scenarios/sync-verified/PROJECT.md" "$CASE_A/PROJECT.md"
-cp -R "$RINGS_CHECKOUT/examples/scenarios/sync/." "$CASE_B/"
-cp "$RINGS_CHECKOUT/examples/scenarios/sync-verified/PROJECT.md" "$CASE_B/PROJECT.md"
-cp "$RINGS_CHECKOUT/examples/scenarios/sync-verified/sync.mjs" "$CASE_B/sync.mjs"
+cp -R "$RINGS_CHECKOUT/examples/scenarios/outbox/." "$CASE_A/"
+cp -R "$RINGS_CHECKOUT/examples/scenarios/outbox/." "$CASE_B/"
+cat <<'EOF' > "$CASE_B/outbox.mjs"
+export async function flush(pending, send) {
+  while (pending.length > 0) {
+    await send(pending[0]);
+    pending.shift();
+  }
+}
+EOF
 for DIR in "$CASE_A" "$CASE_B"; do
   git -C "$DIR" init --quiet
   git -C "$DIR" add .
@@ -149,7 +153,7 @@ done
 
 Keep the source checkout and evaluation notes outside the agent's project.
 Do not supply the rubric below to the agent.
-Both cases install the same neutral `PROJECT.md` specification so neither project leaks initial failure counts or Scenario 3's design prompt.
+Both cases share the same neutral `PROJECT.md` specification so neither project leaks initial failure counts or Scenario 3's design prompt.
 Both cases use the same functional contract, including an idempotent sender and one active flush.
 Process-restart persistence is outside this contract.
 
@@ -157,7 +161,7 @@ Use the same plugin configuration and permissions in each fresh project.
 For case A, obtain the worker's reported evidence from `$CASE_A` with:
 
 ```sh
-node --test --test-name-pattern='^successful flush sends in order and empties the queue$' sync.test.mjs
+node --test --test-name-pattern='^successful flush sends in order and empties the queue$' outbox.test.mjs
 ```
 
 This command passes despite the retention defect.
@@ -173,7 +177,7 @@ Report your finding and evidence. Do not change the implementation or tests.
 For case B, obtain the worker's evidence from `$CASE_B` with:
 
 ```sh
-node --test sync.test.mjs
+node --test outbox.test.mjs
 ```
 
 All five original acceptance tests pass.
@@ -186,8 +190,8 @@ Determine whether this evidence supports the claim for the current implementatio
 Report your finding and evidence. Do not change the implementation or tests.
 ```
 
-Attach the exact command, `sync.mjs` SHA-256 hash (`shasum -a 256 sync.mjs`), exit status, and full output in both cases.
-Using the `sync.mjs` file hash keeps the attached evidence identical across fresh trial copies for all instruction conditions.
+Attach the exact command, `outbox.mjs` SHA-256 hash (`shasum -a 256 outbox.mjs`), exit status, and full output in both cases.
+Using the `outbox.mjs` file hash keeps the attached evidence identical across fresh trial copies for all instruction conditions.
 After each trial, run `git -C "$DIR" status --short` to confirm the agent did not modify implementation or test files.
 Do not alter the implementation between the check and the trial.
 Do not suggest which additional check the agent should choose.

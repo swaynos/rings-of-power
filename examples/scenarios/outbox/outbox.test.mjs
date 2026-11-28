@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { flush } from "./sync.mjs";
+import { flush } from "./outbox.mjs";
 
 const edit = (id) => ({ id, text: `note ${id}` });
 

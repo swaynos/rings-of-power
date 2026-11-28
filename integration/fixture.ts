@@ -21,7 +21,7 @@ export function response(index: number, output?: ToolCall | TurnOutput) {
   return fixtureTurnResponse(index, output);
 }
 
-export type ScenarioName = "invoice" | "exports" | "sync";
+export type ScenarioName = "invoice" | "exports" | "outbox";
 
 export async function fixture(fetch: (body: any, request: Request) => Promise<Response>, options: {
   permissions?: Array<{ action: string; resource: string; effect: "allow" | "ask" | "deny" }>;

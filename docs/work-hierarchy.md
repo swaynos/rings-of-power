@@ -80,7 +80,7 @@ Do not repeat a sufficient check merely because another agent ran it.
 - An owner compares worker evidence with the assigned outcome and requests a check when concrete command results are missing.
 - Ash nazg compares the evidence with the user's goal, including during direct work.
 
-For example, the [sync starter](../examples/scenarios/sync/PROJECT.md) passes its successful-send test.
+For example, the [outbox starter](../examples/scenarios/outbox/PROJECT.md) passes its successful-send test.
 That test does not exercise a failed send.
 The partial-acknowledgement test exposes lost edits in the same implementation.
 The passing result is correct, but it does not establish retention after a failure.

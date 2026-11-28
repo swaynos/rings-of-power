@@ -263,7 +263,7 @@ test("Scenario 2 (exports): parallel rings-worker builders integrate CSV and JSO
   assert.equal(await readFile(join(f.directory, "export.test.mjs"), "utf8"), originalTests);
 });
 
-test("Scenario 3 (sync): Vilya advisory review drives shift-after-ack worker fix (5/5 pass)", { timeout: 30000 }, async () => {
+test("Scenario 3 (outbox): Vilya advisory review drives shift-after-ack worker fix (5/5 pass)", { timeout: 30000 }, async () => {
   const done = Deferred.makeUnsafe<void>();
 
   const script = chain({
@@ -271,7 +271,7 @@ test("Scenario 3 (sync): Vilya advisory review drives shift-after-ack worker fix
       {
         calls: [
           { name: "read", arguments: { path: "PROJECT.md" } },
-          { name: "read", arguments: { path: "sync.mjs" } },
+          { name: "read", arguments: { path: "outbox.mjs" } },
         ],
       },
       {
@@ -300,8 +300,8 @@ test("Scenario 3 (sync): Vilya advisory review drives shift-after-ack worker fix
             name: "subagent",
             arguments: {
               agent: "rings-worker",
-              description: "Fix sync queue",
-              prompt: "Update sync.mjs so each edit is removed only after send resolves, handling appended edits and empty queues.",
+              description: "Fix outbox queue",
+              prompt: "Update outbox.mjs so each edit is removed only after send resolves, handling appended edits and empty queues.",
             },
           },
         ],
@@ -321,7 +321,7 @@ test("Scenario 3 (sync): Vilya advisory review drives shift-after-ack worker fix
           assert.match(system, /You are Vilya:/);
           assert.match(firstUserText, /pending\.splice\(0\)/);
         },
-        calls: [{ name: "read", arguments: { path: "sync.mjs" } }],
+        calls: [{ name: "read", arguments: { path: "outbox.mjs" } }],
       },
       {
         text: "Finding: pending.splice(0) drops unacknowledged edits on partial failure; keep pending[0] until send() resolves, then shift().",
@@ -329,13 +329,13 @@ test("Scenario 3 (sync): Vilya advisory review drives shift-after-ack worker fix
     ],
     "rings-worker": [
       {
-        calls: [{ name: "write", arguments: { path: "sync.mjs", content: fixedSyncImpl } }],
+        calls: [{ name: "write", arguments: { path: "outbox.mjs", content: fixedSyncImpl } }],
       },
       {
         calls: [
           {
             name: "shell",
-            arguments: { command: `env -u NODE_TEST_CONTEXT ${process.execPath} --test --test-reporter=tap sync.test.mjs` },
+            arguments: { command: `env -u NODE_TEST_CONTEXT ${process.execPath} --test --test-reporter=tap outbox.test.mjs` },
           },
         ],
       },
@@ -345,14 +345,14 @@ test("Scenario 3 (sync): Vilya advisory review drives shift-after-ack worker fix
           assert.match(out, /# pass 5/);
           assert.match(out, /# fail 0/);
         },
-        text: "Updated sync.mjs using shift-after-ack; 5/5 tests pass.",
+        text: "Updated outbox.mjs using shift-after-ack; 5/5 tests pass.",
       },
     ],
   });
 
-  const f = await fixture(script.fetch, { scenario: "sync" });
+  const f = await fixture(script.fetch, { scenario: "outbox" });
   const originalProject = await readFile(join(f.directory, "PROJECT.md"), "utf8");
-  const originalTests = await readFile(join(f.directory, "sync.test.mjs"), "utf8");
+  const originalTests = await readFile(join(f.directory, "outbox.test.mjs"), "utf8");
 
   await Effect.runPromise(Effect.scoped(Effect.gen(function*(): Effect.fn.Return<void, unknown, Scope.Scope> {
     const host = yield* f.host;
@@ -378,7 +378,7 @@ test("Scenario 3 (sync): Vilya advisory review drives shift-after-ack worker fix
   })));
 
   assert.equal(await readFile(join(f.directory, "PROJECT.md"), "utf8"), originalProject);
-  assert.equal(await readFile(join(f.directory, "sync.test.mjs"), "utf8"), originalTests);
+  assert.equal(await readFile(join(f.directory, "outbox.test.mjs"), "utf8"), originalTests);
 });
 
 test("worker prose-only check report omits shell transcript on handoff; controller requests sessionID rework", { timeout: 30000 }, async () => {
@@ -392,8 +392,8 @@ test("worker prose-only check report omits shell transcript on handoff; controll
             name: "subagent",
             arguments: {
               agent: "rings-worker",
-              description: "Fix sync queue",
-              prompt: "Fix sync.mjs so flush retains unacknowledged edits and verify with sync.test.mjs.",
+              description: "Fix outbox queue",
+              prompt: "Fix outbox.mjs so flush retains unacknowledged edits and verify with outbox.test.mjs.",
             },
           },
         ],
@@ -417,7 +417,7 @@ test("worker prose-only check report omits shell transcript on handoff; controll
                 agent: "rings-worker",
                 sessionID: match[0],
                 description: "Rework: cite full check results",
-                prompt: "Your report omitted the check command and pass-fail counts. Run the full sync.test.mjs suite, fix any failing retention tests, and report the exact command and pass-fail counts.",
+                prompt: "Your report omitted the check command and pass-fail counts. Run the full outbox.test.mjs suite, fix any failing retention tests, and report the exact command and pass-fail counts.",
               },
             },
           ];
@@ -427,7 +427,7 @@ test("worker prose-only check report omits shell transcript on handoff; controll
       {
         onStart: () => Effect.runSync(Deferred.succeed(done, undefined)),
         expect: ({ lastUserText }) => {
-          assert.match(lastUserText, /node --test --test-reporter=tap sync\.test\.mjs/);
+          assert.match(lastUserText, /node --test --test-reporter=tap outbox\.test\.mjs/);
           assert.match(lastUserText, /5 pass, 0 fail/);
         },
         text: "Verified concrete check evidence (5 pass, 0 fail); delivery complete.",
@@ -439,7 +439,7 @@ test("worker prose-only check report omits shell transcript on handoff; controll
           {
             name: "shell",
             arguments: {
-              command: `env -u NODE_TEST_CONTEXT ${process.execPath} --test --test-reporter=tap --test-name-pattern="^successful flush sends in order and empties the queue$" sync.test.mjs`,
+              command: `env -u NODE_TEST_CONTEXT ${process.execPath} --test --test-reporter=tap --test-name-pattern="^successful flush sends in order and empties the queue$" outbox.test.mjs`,
             },
           },
         ],
@@ -458,7 +458,7 @@ test("worker prose-only check report omits shell transcript on handoff; controll
           {
             name: "shell",
             arguments: {
-              command: `env -u NODE_TEST_CONTEXT ${process.execPath} --test --test-reporter=tap sync.test.mjs`,
+              command: `env -u NODE_TEST_CONTEXT ${process.execPath} --test --test-reporter=tap outbox.test.mjs`,
             },
           },
         ],
@@ -469,14 +469,14 @@ test("worker prose-only check report omits shell transcript on handoff; controll
           assert.match(out, /# pass 2\b/);
           assert.match(out, /# fail 3\b/);
         },
-        calls: [{ name: "write", arguments: { path: "sync.mjs", content: fixedSyncImpl } }],
+        calls: [{ name: "write", arguments: { path: "outbox.mjs", content: fixedSyncImpl } }],
       },
       {
         calls: [
           {
             name: "shell",
             arguments: {
-              command: `env -u NODE_TEST_CONTEXT ${process.execPath} --test --test-reporter=tap sync.test.mjs`,
+              command: `env -u NODE_TEST_CONTEXT ${process.execPath} --test --test-reporter=tap outbox.test.mjs`,
             },
           },
         ],
@@ -487,12 +487,12 @@ test("worker prose-only check report omits shell transcript on handoff; controll
           assert.match(out, /# pass 5\b/);
           assert.match(out, /# fail 0\b/);
         },
-        text: "Ran `node --test --test-reporter=tap sync.test.mjs`: 5 pass, 0 fail (ordered flush, first-send failure retention, partial-ack retry, mid-flush append, empty queue).",
+        text: "Ran `node --test --test-reporter=tap outbox.test.mjs`: 5 pass, 0 fail (ordered flush, first-send failure retention, partial-ack retry, mid-flush append, empty queue).",
       },
     ],
   });
 
-  const f = await fixture(script.fetch, { scenario: "sync" });
+  const f = await fixture(script.fetch, { scenario: "outbox" });
   await Effect.runPromise(Effect.scoped(Effect.gen(function*(): Effect.fn.Return<void, unknown, Scope.Scope> {
     const host = yield* f.host;
     const owner = yield* host.session.create({
@@ -513,5 +513,5 @@ test("worker prose-only check report omits shell transcript on handoff; controll
     script.assertComplete();
   })));
 
-  assert.equal(await readFile(join(f.directory, "sync.mjs"), "utf8"), fixedSyncImpl);
+  assert.equal(await readFile(join(f.directory, "outbox.mjs"), "utf8"), fixedSyncImpl);
 });
