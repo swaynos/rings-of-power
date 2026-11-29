@@ -21,10 +21,13 @@
   "scripts": {
     "build": "tsc -p tsconfig.json",
     "check": "tsc -p tsconfig.json --noEmit",
-    "test": "npm run build && node --test dist/test/*.test.js",
-    "test:integration": "npm run build && node --test --test-concurrency=1 dist/integration/*.test.js",
-    "test:shared-smoke": "npm run build && node dist/integration/shared-smoke.js",
-    "verify": "npm run check && npm test && npm run test:integration && npm run pack:check",
+    "test:unit:built": "node --test dist/test/*.test.js",
+    "test:integration:built": "node --test --test-concurrency=1 dist/integration/*.test.js",
+    "test:shared-smoke:built": "node dist/integration/shared-smoke.js",
+    "test": "npm run build && npm run test:unit:built",
+    "test:integration": "npm run build && npm run test:integration:built",
+    "test:shared-smoke": "npm run build && npm run test:shared-smoke:built",
+    "verify": "npm run build && npm run test:unit:built && npm run test:integration:built && npm run pack:check",
     "pack:check": "npm pack --dry-run"
   },
   "peerDependencies": {

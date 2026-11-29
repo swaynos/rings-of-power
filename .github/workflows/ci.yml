@@ -2,7 +2,7 @@ name: CI
 
 on:
   push:
-    branches: [main]
+    branches: ["**"]
   pull_request:
     branches: [main]
   schedule:
@@ -15,13 +15,15 @@ permissions:
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
 
 jobs:
   verify:
     name: Verify (Pinned OpenCode)
     runs-on: ubuntu-latest
     timeout-minutes: 15
+    permissions:
+      contents: read
 
     steps:
       - name: Checkout repository
@@ -36,6 +38,12 @@ jobs:
       - name: Install dependencies
         run: npm ci
 
+      - name: Report pinned OpenCode version
+        run: |
+          VERSION=$(node -e 'console.log(require("./package.json").devDependencies["@opencode/sdk"])')
+          echo "Pinned OpenCode SDK version: $VERSION"
+          echo "Pinned OpenCode SDK version: \`$VERSION\`" >> "$GITHUB_STEP_SUMMARY"
+
       - name: Run full verification suite
         run: npm run verify
 
@@ -43,21 +51,94 @@ jobs:
     name: Verify (Latest OpenCode 2.x)
     runs-on: ubuntu-latest
     timeout-minutes: 15
+    permissions:
+      contents: read
+      actions: read
 
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
+        with:
+          fetch-depth: 2
+
+      - name: Check whether PR can reuse a passing push run
+        id: scope
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GITHUB_REPOSITORY: ${{ github.repository }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: |
+          RUN="true"
+          if [ "${{ github.event_name }}" = "pull_request" ] && [ "${{ github.event.pull_request.head.repo.full_name }}" = "${{ github.repository }}" ]; then
+            if git rev-parse --verify HEAD^2 >/dev/null 2>&1 && [ "$(git rev-parse 'HEAD^{tree}')" = "$(git rev-parse 'HEAD^2^{tree}')" ]; then
+              RUN=$(node -e '
+                (async () => {
+                  try {
+                    const headers = {
+                      Accept: "application/vnd.github+json",
+                      Authorization: `Bearer ${process.env.GH_TOKEN}`,
+                      "X-GitHub-Api-Version": "2022-11-28",
+                    };
+                    const repo = process.env.GITHUB_REPOSITORY;
+                    const sha = process.env.HEAD_SHA;
+                    const runsRes = await fetch(
+                      `https://api.github.com/repos/${repo}/actions/workflows/ci.yml/runs?event=push&head_sha=${sha}&status=completed&per_page=5`,
+                      { headers },
+                    );
+                    if (!runsRes.ok) {
+                      console.error(`Actions runs lookup returned ${runsRes.status}; running job.`);
+                      console.log("true");
+                      return;
+                    }
+                    const runsData = await runsRes.json();
+                    const run = (runsData.workflow_runs || [])[0];
+                    if (!run) {
+                      console.error(`No completed push run found for ${sha}; running job.`);
+                      console.log("true");
+                      return;
+                    }
+                    const jobsRes = await fetch(
+                      `https://api.github.com/repos/${repo}/actions/runs/${run.id}/jobs?per_page=100`,
+                      { headers },
+                    );
+                    if (!jobsRes.ok) {
+                      console.error(`Actions jobs lookup returned ${jobsRes.status}; running job.`);
+                      console.log("true");
+                      return;
+                    }
+                    const jobsData = await jobsRes.json();
+                    const job = (jobsData.jobs || []).find((j) => j.name === "Verify (Latest OpenCode 2.x)");
+                    if (job && job.status === "completed" && job.conclusion === "success") {
+                      console.error(`Skipping duplicate run: push run ${run.id} passed Verify (Latest OpenCode 2.x) for ${sha} with identical merge tree.`);
+                      console.log("false");
+                      return;
+                    }
+                    console.error(`Push run ${run.id} did not succeed for Verify (Latest OpenCode 2.x) (status=${job?.status}, conclusion=${job?.conclusion}); running job.`);
+                    console.log("true");
+                  } catch (err) {
+                    console.error(`Error checking prior push run (${err}); running job.`);
+                    console.log("true");
+                  }
+                })();
+              ')
+            fi
+          fi
+          echo "run=$RUN" >> "$GITHUB_OUTPUT"
 
       - name: Setup Node.js 24
+        if: steps.scope.outputs.run == 'true'
         uses: actions/setup-node@v4
         with:
           node-version: 24
           cache: npm
 
       - name: Install base dependencies
+        if: steps.scope.outputs.run == 'true'
         run: npm ci
 
       - name: Resolve latest OpenCode 2.x version
+        if: steps.scope.outputs.run == 'true'
         id: opencode
         run: |
           VERSION=$(node -e '
@@ -68,8 +149,10 @@ jobs:
           ')
           echo "version=$VERSION" >> "$GITHUB_OUTPUT"
           echo "Resolved OpenCode 2.x version: $VERSION"
+          echo "Resolved OpenCode 2.x version: \`$VERSION\`" >> "$GITHUB_STEP_SUMMARY"
 
       - name: Install latest OpenCode 2.x SDK and CLI
+        if: steps.scope.outputs.run == 'true'
         run: |
           npm install --no-save \
             "@opencode/plugin@${{ steps.opencode.outputs.version }}" \
@@ -79,14 +162,9 @@ jobs:
           opencode --version
 
       - name: Verify against latest OpenCode 2.x SDK
+        if: steps.scope.outputs.run == 'true'
         run: npm run verify
 
-      - name: Deploy OpenCode 2.x server and run live smoke test
-        run: |
-          opencode service start
-          opencode service status
-          npm run test:shared-smoke
-
-      - name: Stop OpenCode server
-        if: always()
-        run: opencode service stop || true
+      - name: Run isolated OpenCode 2.x /rings-doctor smoke test
+        if: steps.scope.outputs.run == 'true'
+        run: npm run test:shared-smoke:built

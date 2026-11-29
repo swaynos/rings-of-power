@@ -1,10 +1,11 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { Effect, type Scope } from "effect";
+import { Deferred, Effect, type Scope } from "effect";
 import { Agent } from "@opencode/plugin/effect";
 import { Location } from "@opencode/schema/location";
 import { AbsolutePath } from "@opencode/schema/schema";
-import { fixture, model, ownerAgent, response, fixed } from "./fixture.js";
+import { chain } from "./chain.js";
+import { fixture, model, ownerAgent, response, fixed, roleModel } from "./fixture.js";
 import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 import type { Session } from "@opencode/schema/session";
@@ -20,7 +21,7 @@ for (const role of ["rings-owner", "rings-nenya", "rings-wizard"]) {
       return response(++requests, requests === 1
         ? { name: "write", arguments: { path: "invoice.mjs", content: fixed } } : undefined);
     });
-    await Effect.runPromise(Effect.scoped(Effect.gen(function*(): Effect.fn.Return<void, unknown, Scope.Scope> {
+    await Effect.runPromise(Effect.scoped(Effect.gen(function* (): Effect.fn.Return<void, unknown, Scope.Scope> {
       const host = yield* f.host;
       const owner = yield* host.session.create({ agent: Agent.ID.make(role), model, location: location(f.directory) });
       yield* host.session.prompt({ sessionID: owner.id, text: "Investigate and correct the issue." });
@@ -42,7 +43,7 @@ test("three reviewer identities persist per controller with plain-text prompts; 
     const call = owner ? actions.shift() : undefined;
     return response(++requests, call);
   });
-  await Effect.runPromise(Effect.scoped(Effect.gen(function*(): Effect.fn.Return<void, unknown, Scope.Scope> {
+  await Effect.runPromise(Effect.scoped(Effect.gen(function* (): Effect.fn.Return<void, unknown, Scope.Scope> {
     const host = yield* f.host;
     const owner = yield* host.session.create({ agent: ownerAgent, model, location: location(f.directory) });
     yield* host.session.prompt({ sessionID: owner.id, text: "Use three independent perspectives." });
@@ -97,7 +98,7 @@ test("rings-owner delegates nested tasks to rings-worker with subagent_depth >= 
     return response(++requests, ++workerStep === 1
       ? { name: "write", arguments: { path: "invoice.mjs", content: fixed } } : undefined);
   });
-  await Effect.runPromise(Effect.scoped(Effect.gen(function*(): Effect.fn.Return<void, unknown, Scope.Scope> {
+  await Effect.runPromise(Effect.scoped(Effect.gen(function* (): Effect.fn.Return<void, unknown, Scope.Scope> {
     const host = yield* f.host;
     const root = yield* host.session.create({ agent: ownerAgent, model, location: location(f.directory) });
     yield* host.session.prompt({ sessionID: root.id, text: "Coordinate the outcome." });
@@ -112,5 +113,157 @@ test("rings-owner delegates nested tasks to rings-worker with subagent_depth >= 
     assert.equal(worker.parentID, owner.id);
     yield* host.session.wait({ sessionID: worker.id }).pipe(Effect.timeout("5 seconds"));
     assert.equal(yield* Effect.promise(() => readFile(join(f.directory, "invoice.mjs"), "utf8")), fixed);
+  })));
+});
+
+test("separate controllers get isolated reviewer sessions and follow-ups reuse only their own history", { timeout: 30000 }, async () => {
+  const alphaFirstDone = Deferred.makeUnsafe<void>();
+  const betaDone = Deferred.makeUnsafe<void>();
+  const alphaFollowUpDone = Deferred.makeUnsafe<void>();
+
+  const script = chain({
+    "controller-a": {
+      role: "ash-nazg",
+      match: /Controller A/,
+      steps: [
+        {
+          calls: [{ name: "rings_review", arguments: { perspective: "nenya", prompt: "Alpha review: check discount order." } }],
+        },
+        { text: "Waiting for Alpha review." },
+        {
+          expect: ({ lastUserText }) => {
+            assert.match(lastUserText, /Alpha finding: keep discount before tax/);
+            assert.doesNotMatch(lastUserText, /Beta/);
+          },
+          onStart: () => Effect.runSync(Deferred.succeed(alphaFirstDone, undefined)),
+          text: "Noted Alpha finding.",
+        },
+        {
+          calls: [{ name: "rings_review", arguments: { perspective: "nenya", prompt: "Alpha follow-up: confirm zero-tax edge case." } }],
+        },
+        { text: "Waiting for Alpha follow-up." },
+        {
+          expect: ({ lastUserText }) => {
+            assert.match(lastUserText, /Alpha follow-up finding: zero tax preserves discount/);
+            assert.doesNotMatch(lastUserText, /Beta/);
+          },
+          onStart: () => Effect.runSync(Deferred.succeed(alphaFollowUpDone, undefined)),
+          text: "Done with Alpha.",
+        },
+      ],
+    },
+    "controller-b": {
+      role: "ash-nazg",
+      match: /Controller B/,
+      steps: [
+        {
+          calls: [{ name: "rings_review", arguments: { perspective: "nenya", prompt: "Beta review: check cache eviction." } }],
+        },
+        { text: "Waiting for Beta review." },
+        {
+          expect: ({ lastUserText }) => {
+            assert.match(lastUserText, /Beta finding: bound cache size/);
+            assert.doesNotMatch(lastUserText, /Alpha/);
+          },
+          onStart: () => Effect.runSync(Deferred.succeed(betaDone, undefined)),
+          text: "Noted Beta finding.",
+        },
+      ],
+    },
+    "nenya-a": {
+      role: "rings-nenya",
+      match: /Alpha review/,
+      steps: [
+        {
+          expect: ({ userMessages, firstUserText }) => {
+            assert.equal(userMessages.length, 1);
+            assert.match(firstUserText, /Alpha review: check discount order/);
+            assert.doesNotMatch(firstUserText, /Beta/);
+          },
+          text: "Alpha finding: keep discount before tax.",
+        },
+        {
+          expect: ({ userMessages, firstUserText, lastUserText, input }) => {
+            assert.equal(userMessages.length, 2);
+            assert.match(firstUserText, /Alpha review: check discount order/);
+            assert.match(lastUserText, /Alpha follow-up: confirm zero-tax edge case/);
+            const serialized = JSON.stringify(input);
+            assert.match(serialized, /Alpha finding: keep discount before tax/);
+            assert.doesNotMatch(serialized, /Beta/);
+          },
+          text: "Alpha follow-up finding: zero tax preserves discount.",
+        },
+      ],
+    },
+    "nenya-b": {
+      role: "rings-nenya",
+      match: /Beta review/,
+      steps: [
+        {
+          expect: ({ userMessages, firstUserText, input }) => {
+            assert.equal(userMessages.length, 1);
+            assert.match(firstUserText, /Beta review: check cache eviction/);
+            assert.doesNotMatch(JSON.stringify(input), /Alpha/);
+          },
+          text: "Beta finding: bound cache size.",
+        },
+      ],
+    },
+  });
+
+  const f = await fixture(script.fetch);
+  await Effect.runPromise(Effect.scoped(Effect.gen(function* (): Effect.fn.Return<void, unknown, Scope.Scope> {
+    const host = yield* f.host;
+    const controllerA = yield* host.session.create({
+      agent: ownerAgent,
+      model: roleModel("ash-nazg"),
+      location: location(f.directory),
+    });
+    const controllerB = yield* host.session.create({
+      agent: ownerAgent,
+      model: roleModel("ash-nazg"),
+      location: location(f.directory),
+    });
+    yield* host.session.prompt({ sessionID: controllerA.id, text: "Controller A: review Alpha discount order." });
+    yield* host.session.prompt({ sessionID: controllerB.id, text: "Controller B: review Beta cache eviction." });
+
+    yield* Deferred.await(alphaFirstDone).pipe(Effect.timeout("10 seconds"));
+    yield* Deferred.await(betaDone).pipe(Effect.timeout("10 seconds"));
+    yield* host.session.wait({ sessionID: controllerA.id }).pipe(Effect.timeout("5 seconds"));
+    yield* host.session.wait({ sessionID: controllerB.id }).pipe(Effect.timeout("5 seconds"));
+
+    let sessions = (yield* host.session.list({ directory: AbsolutePath.make(f.directory) })).data as Session.Info[];
+    const nenyaSessions = sessions.filter((s) => s.agent === "rings-nenya");
+    assert.equal(nenyaSessions.length, 2, "Separate controllers must get separate Nenya sessions");
+    const nenyaA = nenyaSessions.find((s) => s.parentID === controllerA.id);
+    const nenyaB = nenyaSessions.find((s) => s.parentID === controllerB.id);
+    assert.ok(nenyaA, "Expected Nenya session for Controller A");
+    assert.ok(nenyaB, "Expected Nenya session for Controller B");
+    assert.notEqual(nenyaA.id, nenyaB.id);
+    yield* host.session.wait({ sessionID: nenyaA.id }).pipe(Effect.timeout("5 seconds"));
+    yield* host.session.wait({ sessionID: nenyaB.id }).pipe(Effect.timeout("5 seconds"));
+
+    yield* host.session.prompt({ sessionID: controllerA.id, text: "Controller A follow-up: ask Nenya about zero-tax edge case." });
+    yield* Deferred.await(alphaFollowUpDone).pipe(Effect.timeout("10 seconds"));
+    yield* host.session.wait({ sessionID: controllerA.id }).pipe(Effect.timeout("5 seconds"));
+    yield* host.session.wait({ sessionID: nenyaA.id }).pipe(Effect.timeout("5 seconds"));
+    yield* host.session.wait({ sessionID: nenyaB.id }).pipe(Effect.timeout("5 seconds"));
+
+    sessions = (yield* host.session.list({ directory: AbsolutePath.make(f.directory) })).data as Session.Info[];
+    const nenyaAfter = sessions.filter((s) => s.agent === "rings-nenya");
+    assert.equal(nenyaAfter.length, 2, "Follow-up must reuse Controller A's reviewer session");
+    assert.equal(nenyaAfter.find((s) => s.parentID === controllerA.id)?.id, nenyaA.id);
+
+    const historyA = yield* host.session.context({ sessionID: nenyaA.id });
+    assert.equal(historyA.filter((m: { type: string }) => m.type === "user").length, 2);
+    assert.match(JSON.stringify(historyA), /Alpha/);
+    assert.doesNotMatch(JSON.stringify(historyA), /Beta/);
+
+    const historyB = yield* host.session.context({ sessionID: nenyaB.id });
+    assert.equal(historyB.filter((m: { type: string }) => m.type === "user").length, 1);
+    assert.match(JSON.stringify(historyB), /Beta/);
+    assert.doesNotMatch(JSON.stringify(historyB), /Alpha/);
+
+    script.assertComplete();
   })));
 });
