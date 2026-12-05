@@ -13,7 +13,7 @@ npm run build
 
 Merge [the example](../examples/opencode.jsonc) into your project or global
 OpenCode configuration, replacing the plugin path while keeping your existing
-permissions and default agent. Select **Ash nazg** (`ash-nazg`); OpenCode
+permissions and default agent. Select **Ash nazg - coordinator** (`ash-nazg`); OpenCode
 reloads configuration automatically (or run `/reload`).
 
 ## Choose role models
@@ -21,15 +21,19 @@ reloads configuration automatically (or run `/reload`).
 Set `agents.<agent-id>.model` in `opencode.jsonc` (`provider/model` or
 `provider/model#variant`). See [the model override example](../examples/coordination.jsonc).
 
-| Role | Agent identifier |
+| Display name | Agent identifier |
 |---|---|
-| Coordinator | `ash-nazg` |
-| Builder | `rings-worker` |
-| Durable owner | `rings-owner` |
-| The Three | `rings-nenya`, `rings-vilya`, `rings-narya` |
-| Independent investigator | `rings-wizard` |
+| Ash nazg - coordinator | `ash-nazg` |
+| Nine - worker | `rings-worker` |
+| Seven - owner | `rings-owner` |
+| Nenya - value | `rings-nenya` |
+| Vilya - reasoning | `rings-vilya` |
+| Narya - cohesion | `rings-narya` |
+| Wizard - tie-breaker | `rings-wizard` |
 
-Omit `model` to inherit native model selection.
+Use the agent identifier, not its display name, in configuration and delegation.
+For example, set `agents.rings-owner.model` for Seven. Omit a subagent's
+`model` to inherit the parent session's model.
 
 ## Work
 

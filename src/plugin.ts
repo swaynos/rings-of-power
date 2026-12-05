@@ -29,6 +29,15 @@ export const roleAgents = [
   "rings-wizard",
 ] as const;
 export const ringsAgents: readonly string[] = [primaryAgent, ...roleAgents];
+const agentNames: Readonly<Partial<Record<string, string>>> = {
+  "ash-nazg": "Ash nazg - coordinator",
+  "rings-worker": "Nine - worker",
+  "rings-owner": "Seven - owner",
+  "rings-nenya": "Nenya - value",
+  "rings-vilya": "Vilya - reasoning",
+  "rings-narya": "Narya - cohesion",
+  "rings-wizard": "Wizard - tie-breaker",
+};
 
 const completionInstructions = [
   'Before claiming a requirement is met, ask: "Could this check pass while the required behavior still fails?"',
@@ -134,12 +143,14 @@ export const buildPlugin = () => Plugin.define({
 
     yield* ctx.agent.transform((editor) => {
       editor.update(primaryAgent, (agent) => {
-        agent.name = Agent.Name.make("Ash nazg");
+        agent.name = Agent.Name.make(agentNames[primaryAgent]!);
         agent.hidden = false;
       });
       for (const id of new Set([...roleAgents, ...editor.list().map((agent) => agent.id)])) {
         if (!id.startsWith("rings-")) continue;
         editor.update(id, (agent) => {
+          const name = agentNames[id];
+          if (name) agent.name = Agent.Name.make(name);
           agent.hidden = true;
           agent.mode = "subagent";
         });

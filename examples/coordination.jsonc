@@ -3,7 +3,9 @@
   // Coordination is advisory and available with the base example.
   // Optional model preferences. Replace these with models available to you.
   "agents": {
-    "ash-nazg": { "model": "openai/gpt-6-astra#high" },
-    "rings-worker": { "model": "openai/gpt-6-luna#max" }
+    "ash-nazg": { "model": "openai/gpt-6.1-sol#max" },
+    "rings-owner": { "model": "openai/gpt-6.1-terra#high" },
+    "rings-worker": { "model": "openai/gpt-6-luna#max" },
+    "rings-wizard": { "model": "openai/gpt-6.1-sol#max" }
   }
 }

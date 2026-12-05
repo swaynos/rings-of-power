@@ -37,6 +37,16 @@ test("profiles add no permission rules, model lock-in, step limit, or direct-wor
   assert.equal(config.agents["ash-nazg"].hidden, false);
   assert.ok(config.experimental.subagent_depth >= 2);
   assert.deepEqual(Object.keys(config.agents).filter((id) => id !== "ash-nazg").sort(), [...roleAgents].sort());
+  const names: Record<string, string> = {
+    "ash-nazg": "Ash nazg - coordinator",
+    "rings-worker": "Nine - worker",
+    "rings-owner": "Seven - owner",
+    "rings-nenya": "Nenya - value",
+    "rings-vilya": "Vilya - reasoning",
+    "rings-narya": "Narya - cohesion",
+    "rings-wizard": "Wizard - tie-breaker",
+  };
+  for (const [id, name] of Object.entries(names)) assert.ok(config.agents[id].description.startsWith(`${name}.`), id);
   for (const [id, profile] of Object.entries(config.agents) as Array<[string, { hidden?: boolean; mode: string }]>) {
     if (id === "ash-nazg") continue;
     assert.equal(profile.hidden, true, `${id} must be hidden from human selection`);
@@ -51,4 +61,15 @@ test("profiles add no permission rules, model lock-in, step limit, or direct-wor
     assert.equal(profile.model, undefined);
     assert.equal(profile.steps, undefined);
   }
+});
+
+test("optional model example specifies only the intended role models", async () => {
+  const config = JSON.parse((await readFile("examples/coordination.jsonc", "utf8"))
+    .split("\n").filter((line) => !line.trimStart().startsWith("//")).join("\n"));
+  assert.deepEqual(config.agents, {
+    "ash-nazg": { model: "openai/gpt-6.1-sol#max" },
+    "rings-owner": { model: "openai/gpt-6.1-terra#high" },
+    "rings-worker": { model: "openai/gpt-6-luna#max" },
+    "rings-wizard": { model: "openai/gpt-6.1-sol#max" },
+  });
 });

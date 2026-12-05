@@ -37,7 +37,7 @@ Start each run from a fresh copy.
 2. Merge [the example](../examples/opencode.jsonc). Replace its plugin path with the absolute value of `RINGS_CHECKOUT`.
 3. Set [role models](operator-guide.md#choose-role-models) available through your provider.
 4. Run `opencode` from the copied project.
-5. Select **Ash nazg** (`ash-nazg`) and run `/rings-doctor`.
+5. Select **Ash nazg - coordinator** (`ash-nazg`) and run `/rings-doctor`.
 6. Send the corresponding prompt below.
 
 Use the same permissions you would use for Build.

@@ -27,6 +27,7 @@ export async function fixture(fetch: (body: any, request: Request) => Promise<Re
   permissions?: Array<{ action: string; resource: string; effect: "allow" | "ask" | "deny" }>;
   plugins?: Plugin.Plugin[];
   workerPermissions?: Array<{ action: string; resource: string; effect: "allow" | "ask" | "deny" }>;
+  inheritModels?: string[];
   scenario?: ScenarioName;
 } = {}) {
   const root = await mkdtemp(join(await realpath(tmpdir()), "opencode-rings-"));
@@ -54,7 +55,7 @@ export async function fixture(fetch: (body: any, request: Request) => Promise<Re
         "ash-nazg": { mode: "primary", model: "fixture/ash-nazg",
           permissions: [{ action: "*", resource: "*", effect: "allow" }, ...options.permissions ?? []] },
         ...Object.fromEntries(roleAgents.map((id) =>
-          [id, { mode: "subagent", model: `fixture/${id}`,
+          [id, { mode: "subagent", ...options.inheritModels?.includes(id) ? {} : { model: `fixture/${id}` },
             permissions: id === "rings-worker" ? options.workerPermissions ?? [] : [] }])),
       },
     }) },

@@ -14,7 +14,17 @@ const location = (directory: string) => Location.Ref.make({ directory: AbsoluteP
 export const isWorker = (body: unknown) => JSON.stringify(body).includes("Complete the assignment. Discover files");
 
 test("only Ash nazg is human-selectable; hidden internal profiles still resolve by ID", { timeout: 30000 }, async () => {
-  const f = await fixture(async () => { throw new Error("Visibility checks must not make model requests"); });
+  const names: Record<string, string> = {
+    "ash-nazg": "Ash nazg - coordinator",
+    "rings-worker": "Nine - worker",
+    "rings-owner": "Seven - owner",
+    "rings-nenya": "Nenya - value",
+    "rings-vilya": "Vilya - reasoning",
+    "rings-narya": "Narya - cohesion",
+    "rings-wizard": "Wizard - tie-breaker",
+  };
+  const inherited = ["rings-nenya", "rings-vilya", "rings-narya"];
+  const f = await fixture(async () => { throw new Error("Visibility checks must not make model requests"); }, { inheritModels: inherited });
   await Effect.runPromise(Effect.scoped(Effect.gen(function*(): Effect.fn.Return<void, unknown, Scope.Scope> {
     const host = yield* f.host;
     const session = yield* host.session.create({ agent: ownerAgent, model, location: location(f.directory) });
@@ -23,6 +33,14 @@ test("only Ash nazg is human-selectable; hidden internal profiles still resolve 
     const humanChoices = agents.data.filter((agent: Agent.Info) =>
       (agent.id === "ash-nazg" || agent.id.startsWith("rings-")) && !agent.hidden && agent.mode !== "subagent");
     assert.deepEqual(humanChoices.map((agent: Agent.Info) => agent.id), ["ash-nazg"]);
+    assert.deepEqual(agents.data.filter((agent: Agent.Info) => agent.id === "ash-nazg" || agent.id.startsWith("rings-"))
+      .map((agent: Agent.Info) => agent.id).sort(), Object.keys(names).sort());
+    for (const [id, name] of Object.entries(names)) {
+      const profile = yield* host.agent.get({ agentID: Agent.ID.make(id), location: location(f.directory) });
+      assert.equal(profile.data.name, name, id);
+      if (inherited.includes(id)) assert.equal(profile.data.model, undefined, id);
+      else assert.deepEqual(profile.data.model, { providerID: "fixture", id }, id);
+    }
     for (const id of roleAgents) {
       const agent = yield* host.agent.get({ agentID: Agent.ID.make(id), location: location(f.directory) });
       assert.equal(agent.data.hidden, true);
@@ -50,7 +68,7 @@ test("Ash nazg and Build retain the same native tool catalog", { timeout: 30000 
     assert.ok(catalogs[1]!.includes("subagent"));
     assert.ok(catalogs[1]!.includes("shell"));
     const agents = yield* host.agent.list({ location: location(f.directory) });
-    assert.equal(agents.data.find((agent: Agent.Info) => agent.id === "ash-nazg")?.name, "Ash nazg");
+    assert.equal(agents.data.find((agent: Agent.Info) => agent.id === "ash-nazg")?.name, "Ash nazg - coordinator");
   })));
 });
 

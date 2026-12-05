@@ -237,10 +237,20 @@ concrete investigation, recommendation, and revision based on new evidence.
 
 ## Current implementation
 
-The primary agent is **Ash nazg** (`ash-nazg`), the sole human-selectable Rings
-profile. Internal roles (`rings-worker`, `rings-owner`, `rings-nenya`,
-`rings-vilya`, `rings-narya`, `rings-wizard`) are hidden subagents with full
-native tools and your existing OpenCode permissions.
+| Display name | Agent ID |
+|---|---|
+| Ash nazg - coordinator | `ash-nazg` |
+| Nine - worker | `rings-worker` |
+| Seven - owner | `rings-owner` |
+| Nenya - value | `rings-nenya` |
+| Vilya - reasoning | `rings-vilya` |
+| Narya - cohesion | `rings-narya` |
+| Wizard - tie-breaker | `rings-wizard` |
+
+Ash nazg is the sole human-selectable Rings profile. The other six profiles
+are hidden subagents with full native tools and your existing OpenCode
+permissions. Display names do not change the agent IDs used for configuration
+and delegation.
 
 Ash nazg can work directly or launch concurrent background assignments.
 Builders and owners investigate, edit, test, and accept rework in the same
@@ -284,7 +294,7 @@ Add the checkout's absolute path to `plugins` in your project's `opencode.jsonc`
 Merge this entry and the `agents` definitions from
 [`examples/opencode.jsonc`](examples/opencode.jsonc) into your existing config;
 preserve unrelated settings and choose models available to you. Then select
-**Ash nazg** (`ash-nazg`). This does not change your default agent.
+**Ash nazg - coordinator** (`ash-nazg`). This does not change your default agent.
 OpenCode reloads configuration automatically; use `/reload` if needed, not a
 shared-service restart.
 
@@ -297,7 +307,7 @@ Read the [operator guide](docs/operator-guide.md) for permissions and Stop behav
 1. Open OpenCode in the project you want to change.
 2. Merge the installation settings above into that project's `opencode.jsonc`, or use your global installation.
 3. Choose [role models](docs/operator-guide.md#choose-role-models) available through your provider.
-4. Select **Ash nazg** (`ash-nazg`) and run `/rings-doctor` to confirm plugin capabilities.
+4. Select **Ash nazg - coordinator** (`ash-nazg`) and run `/rings-doctor` to confirm plugin capabilities.
 5. Describe the result you want and any actual restrictions.
 
 For a runnable first task, copy the [invoice starter project](docs/scenarios.md#prepare-a-project).

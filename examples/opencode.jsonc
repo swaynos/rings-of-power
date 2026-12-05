@@ -7,37 +7,37 @@
   },
   "agents": {
     "ash-nazg": {
-      "description": "Complete the objective. Build, investigate, and coordinate as needed.",
+      "description": "Ash nazg - coordinator. Complete the objective. Build, investigate, and coordinate as needed.",
       "mode": "primary",
       "hidden": false
     },
     "rings-worker": {
-      "description": "Investigate, build, test, and correct an assignment.",
+      "description": "Nine - worker. Investigate, build, test, and correct an assignment.",
       "mode": "subagent",
       "hidden": true
     },
     "rings-owner": {
-      "description": "Own an outcome. Build, delegate, integrate, and verify.",
+      "description": "Seven - owner. Own an outcome. Build, delegate, integrate, and verify.",
       "mode": "subagent",
       "hidden": true
     },
     "rings-nenya": {
-      "description": "Nenya: preserve essential value, not clutter.",
+      "description": "Nenya - value. Preserve essential value, not clutter.",
       "mode": "subagent",
       "hidden": true
     },
     "rings-vilya": {
-      "description": "Vilya: challenge reasoning, assumptions, and interactions.",
+      "description": "Vilya - reasoning. Challenge reasoning, assumptions, and interactions.",
       "mode": "subagent",
       "hidden": true
     },
     "rings-narya": {
-      "description": "Narya: preserve cohesion and comprehensibility.",
+      "description": "Narya - cohesion. Preserve cohesion and comprehensibility.",
       "mode": "subagent",
       "hidden": true
     },
     "rings-wizard": {
-      "description": "Investigate a dispute and recommend a resolution from evidence.",
+      "description": "Wizard - tie-breaker. Investigate a dispute and recommend a resolution from evidence.",
       "mode": "subagent",
       "hidden": true
     }
