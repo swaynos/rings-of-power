@@ -62,7 +62,7 @@ investigations, and [scenarios](scenarios.md) for starter projects.
 
 ## Status and Stop
 
-- `/rings-doctor` reports plugin capabilities and runtime version with zero model calls.
+- `/rings-doctor` runs a zero-model-call health check of plugin version, runtime compatibility, live profiles, tools, and commands.
 - Native OpenCode session views report child sessions, outcomes, and token/cost usage.
 - Native Stop on an active controller interrupts owned descendants and suppresses
   child-completion restarts until you send a new prompt.

@@ -29,6 +29,17 @@ test("only Ash nazg is human-selectable; hidden internal profiles still resolve 
     const host = yield* f.host;
     const session = yield* host.session.create({ agent: ownerAgent, model, location: location(f.directory) });
     yield* host.session.command({ sessionID: session.id, name: "rings-doctor", text: "" });
+    yield* host.experimental.session.wait({ sessionID: session.id });
+    const inbox = yield* host.session.inbox.list({ sessionID: session.id });
+    const doctorText = JSON.stringify(inbox);
+    assert.ok(doctorText.includes("## Rings Doctor: OK"), `Expected OK doctor report, got: ${doctorText}`);
+    assert.ok(doctorText.includes("### Profiles (7/7)"), `Expected 7/7 profiles, got: ${doctorText}`);
+    assert.ok(doctorText.includes("`subagent` ok"), `Expected subagent tool ok, got: ${doctorText}`);
+    assert.ok(doctorText.includes("`tools.rings.review` ok"), `Expected review tool ok, got: ${doctorText}`);
+    for (const [id, name] of Object.entries(names)) {
+      assert.ok(doctorText.includes(`\`${id}\` (${name})`), `Expected profile line for ${id}`);
+    }
+    assert.ok(doctorText.includes("`rings-nenya` (Nenya - value): subagent, hidden, model inherit"));
     const agents = yield* host.agent.list({ location: location(f.directory) });
     const humanChoices = agents.data.filter((agent: Agent.Info) =>
       (agent.id === "ash-nazg" || agent.id.startsWith("rings-")) && !agent.hidden && agent.mode !== "subagent");

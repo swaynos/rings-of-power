@@ -235,22 +235,76 @@ export const buildPlugin = () => Plugin.define({
       });
       editor.add({
         name: "rings-doctor",
-        description: "Report plugin capabilities and runtime version without a model request.",
-        execute: ({ sessionID }) => ctx.session.synthetic({
-          sessionID,
-          resume: false,
-          text: JSON.stringify({
-            plugin: "0.1.0",
-            opencode: ctx.app.version,
-            workflow: "open-ended",
-            compatibility,
-            primaryAgent,
-            nativeTools: true,
-            nativeSubagents: true,
-            reviews: "advisory",
-            persistence: "native sessions",
-          }),
-        }).pipe(Effect.asVoid),
+        description: "Run a zero-model-call health check of plugin version, profiles, tools, and commands.",
+        execute: ({ sessionID }) => Effect.gen(function*() {
+          const [session, agentsResult, tools, commandsResult] = yield* Effect.all([
+            ctx.session.get({ sessionID }),
+            ctx.agent.list({ location: ctx.location }),
+            ctx.tool.list(),
+            ctx.command.list({ location: ctx.location }),
+          ]);
+          const formatModel = (m?: { readonly providerID: string; readonly id: string; readonly variant?: string }) =>
+            m ? `\`${m.providerID}/${m.id}${m.variant ? `#${m.variant}` : ""}\`` : "inherit";
+          const byId = new Map(agentsResult.data.map((a) => [a.id as string, a]));
+          const issues: string[] = [];
+
+          const versionSupported = isSupportedOpenCodeVersion(ctx.app.version);
+          if (!versionSupported) issues.push(`OpenCode ${ctx.app.version} is below minimum ${compatibility.minimum}`);
+          const versionNote = !versionSupported
+            ? `unsupported (requires >=${compatibility.minimum})`
+            : ctx.app.version === compatibility.tested
+              ? "supported, tested"
+              : `supported; tested against ${compatibility.tested}`;
+
+          const hasSubagent = tools.some((t) => t.id === "subagent");
+          const hasReview = tools.some((t) =>
+            t.id === "rings_review" || t.id === "rings.review" || (t.name === "review" && t.options?.namespace === "rings"));
+          if (!hasSubagent) issues.push("native `subagent` tool not registered");
+          if (!hasReview) issues.push("`tools.rings.review` not registered");
+
+          const commandNames = new Set(commandsResult.data.map((c) => c.name));
+          const hasDoctor = commandNames.has("rings-doctor");
+          const hasStop = commandNames.has("rings-stop");
+          if (!hasDoctor) issues.push("`/rings-doctor` command not registered");
+          if (!hasStop) issues.push("`/rings-stop` command not registered");
+
+          let presentCount = 0;
+          const profileLines = ringsAgents.map((id) => {
+            const agent = byId.get(id);
+            if (!agent) {
+              issues.push(`missing profile \`${id}\``);
+              return `- \`${id}\`: **missing** (merge \`examples/opencode.jsonc\`)`;
+            }
+            presentCount++;
+            const isPrimary = id === primaryAgent;
+            const visibility = agent.hidden ? "hidden" : "visible";
+            if (isPrimary && agent.hidden) issues.push("`ash-nazg` is hidden");
+            if (!isPrimary && (!agent.hidden || agent.mode !== "subagent")) {
+              issues.push(`\`${id}\` should be hidden subagent (got ${agent.mode}, ${visibility})`);
+            }
+            return `- \`${id}\` (${agent.name}): ${agent.mode}, ${visibility}, model ${formatModel(agent.model)}`;
+          });
+
+          const status = issues.length === 0 ? "OK" : `ISSUES (${issues.length})`;
+          const lines = [
+            `## Rings Doctor: ${status}`,
+            "",
+            `- **Plugin:** \`rings-of-power\` 0.1.0`,
+            `- **OpenCode:** ${ctx.app.version} (${versionNote})`,
+            `- **Session:** \`${session.agent ?? "unknown"}\`, model ${formatModel(session.model)}`,
+            `- **Tools:** \`subagent\` ${hasSubagent ? "ok" : "missing"}, \`tools.rings.review\` ${hasReview ? "ok" : "missing"}`,
+            `- **Commands:** \`/rings-doctor\` ${hasDoctor ? "ok" : "missing"}, \`/rings-stop\` ${hasStop ? "ok" : "missing"}`,
+            ...(issues.length > 0 ? [`- **Issues:** ${issues.join("; ")}`] : []),
+            "",
+            `### Profiles (${presentCount}/${ringsAgents.length})`,
+            ...profileLines,
+          ];
+          yield* ctx.session.synthetic({
+            sessionID,
+            resume: false,
+            text: lines.join("\n"),
+          });
+        }).pipe(Effect.asVoid, Effect.orDie),
       });
     });
   }).pipe(Effect.orDie),

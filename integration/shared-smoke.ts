@@ -122,14 +122,13 @@ async function api(method: string, path: string, data?: unknown): Promise<any> {
 let detectedVersion: string | undefined;
 function findDoctor(value: unknown): boolean {
   if (typeof value === "string") {
-    try {
-      const data = JSON.parse(value);
-      if (data.plugin === "0.1.0" && typeof data.opencode === "string" && isSupportedOpenCodeVersion(data.opencode) && data.workflow === "open-ended") {
-        detectedVersion = data.opencode;
-        return true;
-      }
+    if (!value.includes("## Rings Doctor:") || !value.includes("`rings-of-power` 0.1.0") || !value.includes("### Profiles (")) {
       return false;
-    } catch { return false; }
+    }
+    const match = /- \*\*OpenCode:\*\* ([^\s(]+)/.exec(value);
+    if (!match || !isSupportedOpenCodeVersion(match[1]!)) return false;
+    detectedVersion = match[1];
+    return true;
   }
   if (Array.isArray(value)) return value.some(findDoctor);
   if (value && typeof value === "object") return Object.values(value).some(findDoctor);
