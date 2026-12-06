@@ -16,7 +16,7 @@ test("installed package loads through the native OpenCode plugin loader", { time
   const packed = await execute("npm", ["pack", "--json", "--pack-destination", root], { cwd: process.cwd(), timeout: 30000 });
   const info = JSON.parse(packed.stdout)[0];
   const expected = [
-    ...[".js", ".d.ts", ".js.map"].map((ext) => `dist/src/plugin${ext}`),
+    ...["plugin", "tui", "native-stop"].flatMap((name) => [".js", ".d.ts", ".js.map"].map((ext) => `dist/src/${name}${ext}`)),
     "examples/opencode.jsonc", "examples/coordination.jsonc", "package.json", "README.md",
     ...[["invoice", "invoice"], ["exports", "export"], ["outbox", "outbox"]]
       .flatMap(([directory, module]) => ["PROJECT.md", `${module}.mjs`, `${module}.test.mjs`]
@@ -34,7 +34,7 @@ test("installed package loads through the native OpenCode plugin loader", { time
   await mkdir(directory); await mkdir(config);
   const installed = join(prefix, "node_modules", "rings-of-power");
   assert.deepEqual(JSON.parse(await readFile(join(installed, "package.json"), "utf8")).exports,
-    { ".": "./dist/src/plugin.js" });
+    { ".": "./dist/src/plugin.js", "./tui": "./dist/src/tui.js" });
   await Effect.runPromise(Effect.scoped(Effect.gen(function*(): Effect.fn.Return<void, unknown, Scope.Scope> {
     const host = yield* OpenCode.create<never>({
       app: { version: "2.4.1" }, database: { path: join(root, "opencode.db") },

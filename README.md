@@ -260,8 +260,11 @@ identities (`tools.rings.review`) alongside native `subagent` delegation for
 owners (`rings-owner`), builders (`rings-worker`), and fresh Wizard
 tie-breakers (`rings-wizard`).
 
-Native Stop propagates from active Rings controllers to owned descendants; use
-`/rings-stop` when a controller is idle. See [differences from Build](docs/limitations.md).
+Native Stop propagates from active Rings controllers to owned descendants.
+The Rings terminal extension also handles idle controllers with running descendants.
+Press your configured Stop shortcut twice to cancel that workflow.
+Keep `/rings-stop` as a fallback for clients without this terminal extension.
+See [differences from Build](docs/limitations.md).
 
 **Status:** Development build, not an accepted release.
 Scripted tests cover native capabilities, worker verification, concurrent

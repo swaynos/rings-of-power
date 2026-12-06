@@ -5,10 +5,13 @@
   "type": "module",
   "description": "Ash nazg: open-ended building and coordination for OpenCode >=2.3.0",
   "exports": {
-    ".": "./dist/src/plugin.js"
+    ".": "./dist/src/plugin.js",
+    "./tui": "./dist/src/tui.js"
   },
   "files": [
     "dist/src/plugin.*",
+    "dist/src/tui.*",
+    "dist/src/native-stop.*",
     "examples/opencode.jsonc",
     "examples/coordination.jsonc",
     "examples/scenarios",
@@ -27,6 +30,7 @@
     "test": "npm run build && npm run test:unit:built",
     "test:integration": "npm run build && npm run test:integration:built",
     "test:shared-smoke": "npm run build && npm run test:shared-smoke:built",
+    "test:native-stop": "npm run build && python3 integration/native-stop.py",
     "verify": "npm run build && npm run test:unit:built && npm run test:integration:built && npm run pack:check",
     "pack:check": "npm pack --dry-run"
   },

@@ -66,6 +66,12 @@ investigations, and [scenarios](scenarios.md) for starter projects.
 - Native OpenCode session views report child sessions, outcomes, and token/cost usage.
 - Native Stop on an active controller interrupts owned descendants and suppresses
   child-completion restarts until you send a new prompt.
-- `/rings-stop` cancels owned descendants when the controller is already idle.
+- The terminal extension handles native Stop when a Rings controller is idle but descendants still run.
+  Press the configured Stop shortcut twice within 1.5 seconds.
+  The first press requests confirmation. The second cancels the workflow without a model request.
+  Native dialogs and active-session controls retain priority.
+- `/rings-stop` remains the fallback for clients without the terminal extension.
+- The native subagent picker can interrupt one selected worker.
+  This is not a workflow stop; its completion notice can start another coordinator turn.
 
 See [differences from Build](limitations.md) for operational notes.
