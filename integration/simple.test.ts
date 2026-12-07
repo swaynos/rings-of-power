@@ -36,6 +36,9 @@ test("only Ash nazg is human-selectable; hidden internal profiles still resolve 
     assert.ok(doctorText.includes("### Profiles (7/7)"), `Expected 7/7 profiles, got: ${doctorText}`);
     assert.ok(doctorText.includes("`subagent` ok"), `Expected subagent tool ok, got: ${doctorText}`);
     assert.ok(doctorText.includes("`tools.rings.review` ok"), `Expected review tool ok, got: ${doctorText}`);
+    assert.ok(doctorText.includes("Catalog additions"));
+    assert.ok(doctorText.includes("Agent default model"));
+    assert.ok(doctorText.includes("configuration check only"));
     for (const [id, name] of Object.entries(names)) {
       assert.ok(doctorText.includes(`\`${id}\` (${name})`), `Expected profile line for ${id}`);
     }

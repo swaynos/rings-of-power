@@ -5,6 +5,15 @@ perspectives without adding custom permission gates or holds.
 `ash-nazg` is the human entry point; the six `rings-*` roles are hidden
 subagents with full native tools.
 
+## Delegation discovery
+
+The hidden internal profiles are advertised selectively in native `subagent`
+descriptions: Ash nazg sees worker, owner, and Wizard; owners see worker.
+The enrichment runs on context, compaction, and generation requests, preserves
+native entries, and never rewrites calls or model choices. Elven reviews still
+use `tools.rings.review` for persistent identities. Native permissions and
+nesting limits apply even when a role is advertised.
+
 ## Goals and prompts
 
 Ordinary prompts need no special command. Pass clear plain-text objectives,

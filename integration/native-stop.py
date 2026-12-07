@@ -30,6 +30,7 @@ temp_root = Path(tempfile.gettempdir()) / "opencode"
 BASE = tempfile.mkdtemp(prefix="rings-delegated-stop-", dir=temp_root if temp_root.is_dir() else None)
 stopping = threading.Event()
 requests = []
+catalog_errors = []
 request_lock = threading.Lock()
 processes = []
 results = []
@@ -80,10 +81,25 @@ class Provider(http.server.BaseHTTPRequestHandler):
         worker = "Complete the assignment. Discover files" in system
         reviewer = "You are Nenya: protect essential value" in system
         owner = "Own the sub-goal outcome end-to-end" in system
+        coordinator = "You are Ash nazg." in system
+        catalog = next((tool.get("description", "") for tool in body.get("tools", [])
+                        if tool.get("name") == "subagent"), "")
+        catalog_roles = re.findall(r"^- (rings-[\w-]+):", catalog, re.MULTILINE)
+        expected_roles = (["rings-worker", "rings-owner", "rings-wizard"] if coordinator
+                          else ["rings-worker"] if owner else [])
+        expected_model = ("rings-worker" if worker else "rings-nenya" if reviewer
+                          else "rings-owner" if owner else "counter")
+        if not args.baseline and (catalog_roles != expected_roles or body.get("model") != expected_model):
+            error = dict(expectedRoles=expected_roles, actualRoles=catalog_roles,
+                         expectedModel=expected_model, actualModel=body.get("model"))
+            catalog_errors.append(error)
+            self.send_error(500, "Routing contract mismatch: " + json.dumps(error))
+            return
         tool_outputs = [x for x in body.get("input", []) if x.get("type") == "function_call_output"]
         with request_lock:
             entry = dict(index=len(requests) + 1, worker=worker or reviewer, closed=False,
-                         background="background-result" in raw, toolOutputs=len(tool_outputs))
+                         background="background-result" in raw, toolOutputs=len(tool_outputs),
+                         catalogRoles=catalog_roles, model=body.get("model"))
             requests.append(entry)
         # Keep the model request open until cancellation. Never execute worker tools.
         if worker or reviewer or ((owner or "ACTIVE_CONTROL" in raw) and tool_outputs):
@@ -221,11 +237,14 @@ config = dict(plugins=[ROOT], update="disable", websearch=False, snapshots=False
               providers=dict(counter=dict(package="@opencode/ai/providers/openai-compatible/responses",
                              settings=dict(baseURL=f"http://127.0.0.1:{provider.server_port}/v1",
                                            apiKey="local-counter", transport="http"),
-                             models=dict(counter=dict(capabilities=dict(tools=True))))),
+                             models={name: dict(capabilities=dict(tools=True))
+                                     for name in ["counter", "rings-worker", "rings-owner", "rings-nenya"]})),
               agents={"ash-nazg": dict(mode="primary", permissions=[dict(action="subagent", resource="*", effect="allow")]),
                       "build": dict(permissions=[dict(action="subagent", resource="*", effect="allow")]),
                       "rings-worker": dict(mode="subagent"), "rings-owner": dict(mode="subagent"),
                       "rings-nenya": dict(mode="subagent")})
+for role in ["rings-worker", "rings-owner", "rings-nenya"]:
+    config["agents"][role]["model"] = "counter/" + role
 if args.baseline:
     os.makedirs(BASE + "/server-only")
     with open(BASE + "/server-only/index.ts", "w") as f:
@@ -348,8 +367,10 @@ try:
         stop_process(tui)
         os.close(fd)
         print("CLEANUP", mode, "both sessions inactive", flush=True)
+    assert not catalog_errors, "Provider-request catalog/model mismatches: " + json.dumps(catalog_errors)
     with open(BASE + "/results.json", "w") as f:
-        json.dump(dict(version=info["version"], baseline=args.baseline, passed=True, results=results), f, indent=2)
+        json.dump(dict(version=info["version"], baseline=args.baseline, passed=True,
+                       results=results, requests=requests, catalogErrors=catalog_errors), f, indent=2)
     print("PASS", len(results), "terminal cases", flush=True)
 finally:
     stopping.set()

@@ -252,6 +252,12 @@ are hidden subagents with full native tools and your existing OpenCode
 permissions. Display names do not change the agent IDs used for configuration
 and delegation.
 
+Rings advertises workers, owners, and Wizards in Ash nazg's native `subagent`
+catalog, and workers in an owner's catalog. Internal profiles remain hidden
+from human discovery; other agents' catalogs are unchanged. Native permissions
+and nesting limits still decide whether a call can execute.
+Elven reviewers remain on `tools.rings.review` to preserve their identities.
+
 Ash nazg can work directly or launch concurrent background assignments.
 Builders and owners investigate, edit, test, and accept rework in the same
 session; plans, file lists, and check lists are revisable working notes.

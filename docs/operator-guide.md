@@ -35,6 +35,18 @@ Use the agent identifier, not its display name, in configuration and delegation.
 For example, set `agents.rings-owner.model` for Seven. Omit a subagent's
 `model` to inherit the parent session's model.
 
+Ash nazg's native `subagent` catalog includes `rings-worker`, `rings-owner`,
+and `rings-wizard`. Owners see `rings-worker`. Delegate by agent ID without
+adding a model override: OpenCode applies that role's configured model.
+`general` remains available and inherits the parent's model unless configured
+otherwise. The catalog describes roles; it is not a permission grant.
+
+The active session's selected model takes precedence over an agent's default.
+Changing a profile does not retarget existing child sessions. Verify role-model
+changes with fresh children and inspect their actual assistant-message models.
+Keeping Astra as coordinator therefore still produces Astra coordination turns;
+the role catalog fixes child selection, not the coordinator model.
+
 ## Work
 
 Describe the outcome you want and any real constraints:
@@ -63,6 +75,9 @@ investigations, and [scenarios](scenarios.md) for starter projects.
 ## Status and Stop
 
 - `/rings-doctor` runs a zero-model-call health check of plugin version, runtime compatibility, live profiles, tools, and commands.
+- Doctor reports intended catalog additions and agent/session model settings.
+  These are configuration checks, not proof of delivery to a provider or model
+  availability. Integration tests capture the actual provider-request catalog.
 - Native OpenCode session views report child sessions, outcomes, and token/cost usage.
 - Native Stop on an active controller interrupts owned descendants and suppresses
   child-completion restarts until you send a new prompt.

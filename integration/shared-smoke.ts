@@ -122,7 +122,8 @@ async function api(method: string, path: string, data?: unknown): Promise<any> {
 let detectedVersion: string | undefined;
 function findDoctor(value: unknown): boolean {
   if (typeof value === "string") {
-    if (!value.includes("## Rings Doctor:") || !value.includes("`rings-of-power` 0.1.0") || !value.includes("### Profiles (")) {
+    if (!value.includes("## Rings Doctor:") || !value.includes("`rings-of-power` 0.1.0") || !value.includes("### Profiles (")
+      || !value.includes("Catalog additions") || !value.includes("configuration check only")) {
       return false;
     }
     const match = /- \*\*OpenCode:\*\* ([^\s(]+)/.exec(value);

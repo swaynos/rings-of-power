@@ -39,6 +39,43 @@ const agentNames: Readonly<Partial<Record<string, string>>> = {
   "rings-wizard": "Wizard - tie-breaker",
 };
 
+export const roleDescriptions: Readonly<Record<(typeof roleAgents)[number], string>> = {
+  "rings-worker": "Investigate, implement, and verify a fresh bounded assignment.",
+  "rings-owner": "Own a multi-task outcome; delegate bounded work, integrate, and verify.",
+  "rings-wizard": "Investigate an unresolved dispute independently and recommend a resolution.",
+  "rings-nenya": "Preserve essential value and simplicity.",
+  "rings-vilya": "Challenge reasoning, assumptions, and failure modes.",
+  "rings-narya": "Preserve cohesion and comprehensibility.",
+};
+
+export function delegationRoles(caller: string): readonly string[] {
+  if (caller === primaryAgent) return ["rings-worker", "rings-owner", "rings-wizard"];
+  if (caller === "rings-owner") return ["rings-worker"];
+  return [];
+}
+
+type CatalogProfile = { readonly id: string; readonly mode: string; readonly description?: string };
+const catalogMarker = "Rings delegation roles (native permissions and depth limits still apply):";
+
+export function enrichSubagentDescription(description: string, caller: string, profiles: readonly CatalogProfile[]): string {
+  if (description.includes(catalogMarker)) return description;
+  const lines = delegationRoles(caller).flatMap((id) => {
+    const profile = profiles.find((agent) => agent.id === id && agent.mode !== "primary");
+    if (!profile || description.split("\n").some((line) => line.startsWith(`- ${id}:`))) return [];
+    const summary = profile.description?.trim() || roleDescriptions[id as keyof typeof roleDescriptions];
+    return [`- ${id}: ${summary.replace(/\s+/g, " ").slice(0, 180)}`];
+  });
+  if (!lines.length) return description;
+  const block = `${catalogMarker}\n${lines.join("\n")}\n\n`;
+  const heading = "Available subagents:\n";
+  const index = description.indexOf(heading);
+  // Keep role IDs near the native heading: some providers retain only this
+  // portion of long subagent descriptions. Never truncate native entries here.
+  return index < 0
+    ? `${description}\n\n${heading}${block.trimEnd()}`
+    : `${description.slice(0, index + heading.length)}${block}${description.slice(index + heading.length)}`;
+}
+
 const completionInstructions = [
   'Before claiming a requirement is met, ask: "Could this check pass while the required behavior still fails?"',
   "If yes, inspect the missing behavior or report it as unverified. Distinguish a failed check from missing evidence.",
@@ -51,6 +88,7 @@ export const directInstructions = [
   "You are Ash nazg. Complete the user's objective with full Build capabilities.",
   "Choose direct work or delegation based on what fits the task; run independent work in parallel.",
   "Delegate with native `subagent`: `rings-worker` for fresh bounded tasks, `rings-owner` for multi-task sub-goal outcomes, and `rings-wizard` for fresh evidence-based dispute tie-breakers (pass `sessionID` to continue an owner or request builder rework).",
+  "Prefer those Rings roles for their matching assignments; their configured models apply automatically. Native `general` has no role model and inherits your model unless configured otherwise; retain it for appropriate or explicitly requested work. Do not set a model override merely to select a Rings role.",
   "Consult persistent Elven reviewers with `tools.rings.review` (`nenya` for essential value, `vilya` for reasoning and assumptions, `narya` for cohesion) selectively when tradeoffs or assumptions warrant scrutiny.",
   "Pass clear plain-text objectives, constraints, and relevant context in each prompt; Wizards start fresh without prior plans or debate.",
   "Wait for background subagents before claiming their results, verify integrated behavior proportionally, and report unfinished work plainly.",
@@ -151,11 +189,23 @@ export const buildPlugin = () => Plugin.define({
         editor.update(id, (agent) => {
           const name = agentNames[id];
           if (name) agent.name = Agent.Name.make(name);
+          if (!agent.description?.trim() && id in roleDescriptions) {
+            agent.description = roleDescriptions[id as keyof typeof roleDescriptions];
+          }
           agent.hidden = true;
           agent.mode = "subagent";
         });
       }
     });
+
+    for (const hook of ["context", "compaction", "generate"] as const) {
+      yield* ctx.session.hook(hook, (event) => Effect.gen(function*() {
+        const tool = event.tools.subagent;
+        if (!tool || !delegationRoles(event.agent).length) return;
+        const profiles = yield* ctx.agent.list({ location: ctx.location });
+        tool.description = enrichSubagentDescription(tool.description, event.agent, profiles.data);
+      }).pipe(Effect.orDie));
+    }
 
     yield* ctx.session.hook("prompt", (event) => Effect.gen(function*() {
       if (yield* inWorkflow(yield* ctx.session.get({ sessionID: event.sessionID }))) yield* setStopped(event.sessionID, false);
@@ -282,6 +332,7 @@ export const buildPlugin = () => Plugin.define({
             if (!isPrimary && (!agent.hidden || agent.mode !== "subagent")) {
               issues.push(`\`${id}\` should be hidden subagent (got ${agent.mode}, ${visibility})`);
             }
+            if (!agent.description?.trim() && !isPrimary) issues.push(`missing description for \`${id}\``);
             return `- \`${id}\` (${agent.name}): ${agent.mode}, ${visibility}, model ${formatModel(agent.model)}`;
           });
 
@@ -292,6 +343,9 @@ export const buildPlugin = () => Plugin.define({
             `- **Plugin:** \`rings-of-power\` 0.1.0`,
             `- **OpenCode:** ${ctx.app.version} (${versionNote})`,
             `- **Session:** \`${session.agent ?? "unknown"}\`, model ${formatModel(session.model)}`,
+            `- **Agent default model:** ${formatModel(byId.get(session.agent ?? "")?.model)} (a selected session model takes precedence)`,
+            `- **Catalog additions:** ${delegationRoles(session.agent ?? "").map((id) => `\`${id}\``).join(", ") || "none for this agent"}`,
+            "- **Catalog scope:** configuration check only; provider-request delivery is verified by integration tests. Native permissions and depth checks still apply.",
             `- **Tools:** \`subagent\` ${hasSubagent ? "ok" : "missing"}, \`tools.rings.review\` ${hasReview ? "ok" : "missing"}`,
             `- **Commands:** \`/rings-doctor\` ${hasDoctor ? "ok" : "missing"}, \`/rings-stop\` ${hasStop ? "ok" : "missing"}`,
             ...(issues.length > 0 ? [`- **Issues:** ${issues.join("; ")}`] : []),

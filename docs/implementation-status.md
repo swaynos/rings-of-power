@@ -2,6 +2,37 @@
 
 This is a development build, not an accepted release.
 
+Hidden delegation-role discovery is now covered by provider-request assertions,
+not only scripted calls with known agent IDs. Ash nazg receives worker, owner,
+and Wizard descriptions; owners receive worker descriptions. Rendering does
+not request permission, alter models, or bypass native execution checks.
+These deterministic checks establish catalog delivery and configured-model
+resolution; autonomous role selection remains a separate real-model evaluation.
+
+A bounded live trial on OpenCode `2.4.5` selected one configured Terra owner and
+two configured Luna workers from a request that supplied no agent IDs or model
+overrides. Both workers read their assigned fixtures, and the coordinator
+reported the correct integrated result. The eight-case terminal Stop harness
+also passed with provider-request catalog and role-model assertions enabled.
+This establishes that trial's behavior, not general routing reliability,
+cost savings, or a complete newer-SDK qualification.
+
+The opt-in live routing smoke uses the installed CLI and configured paid models,
+with fresh JSON fixtures and read-only session permissions. It asks for an
+outcome owner and two bounded builders without naming agent IDs, then verifies
+the selected roles, actual assistant-message models, file reads, and integrated
+answer. It does not reuse existing work sessions or change global configuration:
+
+```sh
+python3 integration/live-routing.py --candidate
+```
+
+Omit `--candidate` to check the installed plugin after deployment. The candidate
+mode disables the installed Rings plugin only in its scratch project and loads
+this build under a distinct plugin ID. Temporary session IDs and results are
+printed for inspection. This test uses paid inference and is never run by
+`npm run verify`.
+
 ## Implemented
 
 - `ash-nazg` retains the full native Build tool catalog and native subagents.

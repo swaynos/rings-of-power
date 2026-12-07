@@ -28,6 +28,7 @@ export async function fixture(fetch: (body: any, request: Request) => Promise<Re
   plugins?: Plugin.Plugin[];
   workerPermissions?: Array<{ action: string; resource: string; effect: "allow" | "ask" | "deny" }>;
   inheritModels?: string[];
+  subagentDepth?: number;
   scenario?: ScenarioName;
 } = {}) {
   const root = await mkdtemp(join(await realpath(tmpdir()), "opencode-rings-"));
@@ -45,7 +46,7 @@ export async function fixture(fetch: (body: any, request: Request) => Promise<Re
   const host = OpenCode.create<never>({
     app: { version: "2.3.0" }, database: { path: join(root, "opencode.db") },
     config: { directory: config, project: false, claude: false, content: JSON.stringify({
-      experimental: { subagent_depth: 2 },
+      experimental: { subagent_depth: options.subagentDepth ?? 2 },
       providers: { fixture: {
         package: "@opencode/ai/providers/openai-compatible/responses",
         settings: { baseURL: "http://fixture.invalid/v1", apiKey: "local-fixture", transport: "http" },
