@@ -39,11 +39,12 @@ export class Engine {
     const id = `dispatch-${stable(key, actor)}`;
     w.dispatches[id] ??= { id, actor, parent, text, revision: revision(w), generation: w.generation, state: "pending", ...(reference ? { reference } : {}) };
   }
-  private send(w: Workflow, from: string, to: string, kind: string, text: string, key: string, reference?: string): void {
+  private send(w: Workflow, from: string, to: string, kind: string, text: string, key: string, reference?: string): string {
     if (!w.actors[to]) throw new Error(`Unknown recipient ${to}`);
     const id = `message-${stable(key, from, to)}`;
     const envelope = { id, nativeID: `msg_${stable(w.id, id)}`, from, to, kind, text, revision: revision(w), generation: w.generation, state: "pending" as const, ...(reference ? { reference } : {}) };
     w.messages[id] ??= { ...envelope, contentHash: envelopeContentHash(envelope) };
+    return id;
   }
   plan(id: string, session: string, op: string, milestone: Review["milestone"], artifact: string, text: string): Workflow {
     return this.edit(id, session, op, ["game-master"], w => {
@@ -83,8 +84,12 @@ export class Engine {
       const parent = a.assignment ? w.assignments[a.assignment]! : undefined;
       if (parent && normalized.some(p => !parent.writes.some(q => this.contains(q, p)))) throw new Error("Delegated write scope must remain within the owner's declared boundaries");
       if (input.role === "wizard") {
-        const c = w.concerns[input.dispute ?? ""];
-        if (!c || c.disposition !== "unresolved" || !c.responses.some(response => response.actor !== c.author)) throw new Error("Wizard requires an unresolved concern and a direct response attempt");
+        const idHint = () => `Pass ONE exact concern.id from rings.status as dispute, not claim/question text, descriptive prose, or a list of IDs. Known concern IDs and states: ${Object.values(w.concerns).map(c => `${c.id} (${c.disposition})`).join(", ") || "none; record a concrete concern first"}.`;
+        if (!input.dispute?.trim()) throw new Error(`Wizard requires an unresolved concern ID: dispute is missing. ${idHint()}`);
+        const c = Object.hasOwn(w.concerns, input.dispute) ? w.concerns[input.dispute] : undefined;
+        if (!c) throw new Error(`Unknown Wizard dispute concern ID: the supplied value is not an exact concern key. ${idHint()}`);
+        if (c.disposition !== "unresolved") throw new Error(`Wizard concern ${c.id} is ${c.disposition}, not unresolved. Its author or Game Master may explicitly reopen it if warranted, using the exact current proposal version ${c.dispositionVersion}; do not bypass its disposition to create a Wizard.`);
+        if (!c.responses.some(response => response.actor !== c.author)) throw new Error(`Wizard concern ${c.id} is unresolved but has no direct response attempt from another participant. Record a real response with rings.concern_response({concern:"${c.id}", text:theResponse, reopen:false}). An ordinary rings.message or the author's self-response does not satisfy this guard.`);
         if (Object.values(w.assignments).some(t => t.dispute === c.id && ["pending", "running"].includes(t.state))) throw new Error("This dispute already has an active Wizard");
       }
       const aid = `assignment-${stable(op)}`; const actorID = `${input.role}-${stable(op)}`;
@@ -195,7 +200,12 @@ export class Engine {
   private applyCorrection(w: Workflow, op: string, source: string, text: string, affected: string[] | "all"): void {
       required(text, "Human correction");
       const previous = w.objectives.at(-1)!;
-      w.objectives.push({ ...previous, revision: previous.revision + 1, source, text, interpretation: "Human correction: reconcile the source instruction with the prior objective." });
+      // Earlier acceptance text may directly contradict the exact correction.
+      // Preserve that history, not its obsolete criteria as current obligations.
+      w.objectives.push({ revision: previous.revision + 1, source, text,
+        interpretation: "Apply the exact human correction. Retain prior requirements and constraints only where consistent with this source; do not expand the requested scope.",
+        constraints: previous.constraints,
+        acceptance: `Satisfy the exact corrected human instruction below. Retain prior requirements and constraints only where consistent with this correction; superseded acceptance criteria are historical, not current obligations.\n${text}` });
       delete w.acceptedArtifact;
       const current = Object.values(w.assignments).filter(a => a.revision === previous.revision && a.state !== "stale");
       const retained = new Set(current.filter(a => affected !== "all" && !affected.includes(a.id)).map(a => a.id));
@@ -238,8 +248,29 @@ export class Engine {
         else if (m.state === "sending") m.error = "superseded delivery requires native reconciliation";
       }
       if (w.state === "active") {
-        this.send(w, "ash", "gm", "human-correction", `Source ${source}: ${text}\nReconcile affected work. Create plan reviews for the new objective revision.`, op);
-        for (const a of Object.values(w.actors)) if (a.sessionID && a.id !== "ash" && a.id !== "gm") this.send(w, "ash", a.id, "human-correction", `Objective revision ${revision(w)} changed. Read rings.status before further work. Source ${source}: ${text}`, op);
+        const recipients = Object.values(w.actors).filter(a => a.sessionID && a.id !== "ash" && a.id !== "gm").map(actor => {
+          let ancestor: Actor | undefined = actor; const seen = new Set<string>(); let superseded: Assignment | undefined;
+          while (ancestor && !seen.has(ancestor.id)) {
+            seen.add(ancestor.id);
+            const assignment: Assignment | undefined = ancestor.assignment ? w.assignments[ancestor.assignment] : undefined;
+            if (assignment && (assignment.state === "stale" || assignment.revision !== revision(w))) { superseded = assignment; break; }
+            ancestor = w.actors[ancestor.parent];
+          }
+          // A cancellation, blocked outcome or uncertain admission alone is not
+          // permanent supersession. Keep that current traffic pending for its
+          // existing reconciliation path; never guess a native delivery result.
+          const reason = superseded ? `correction-notice-not-delivered: permanently superseded assignment ${superseded.id} (state ${superseded.state}, revision ${superseded.revision}; current objective revision ${revision(w)})` : undefined;
+          return { actor, reason };
+        });
+        const notDelivered = recipients.filter(r => r.reason).map(r => ({ actor: r.actor.id, reason: r.reason }));
+        const classification = notDelivered.length ? `\nCorrection notices not delivered (not agreement): ${JSON.stringify(notDelivered)}. Native cancellation and admission obligations remain unchanged.` : "";
+        this.send(w, "ash", "gm", "human-correction", `Source ${source}: ${text}\nReconcile affected work. Create plan reviews for the new objective revision.${classification}`, op);
+        for (const { actor, reason } of recipients) {
+          const mid = this.send(w, "ash", actor.id, "human-correction", `Objective revision ${revision(w)} changed. Read rings.status before further work. Source ${source}: ${text}`, op);
+          // This exact new notice has never left the transaction. Preserve its
+          // immutable payload/provenance but never wake superseded native work.
+          if (reason) { w.messages[mid]!.state = "cancelled"; w.messages[mid]!.error = reason; }
+        }
       }
   }
   humanInput(id: string, source: string, text: string): Workflow {

@@ -45,7 +45,7 @@ export async function fixture(fetch: (body: any, request: Request) => Promise<Re
   await writeFile(join(directory, "user-notes.txt"), "Keep this user work.\n");
   const modelIds = ["fixture", "ash-nazg", "build", "general", ...roleAgents];
   const host = OpenCode.create<never>({
-    app: { version: "2.4.5" }, database: { path: join(root, "opencode.db") },
+    app: { version: "2.4.3" }, database: { path: join(root, "opencode.db") },
     config: { directory: config, project: false, claude: false, content: JSON.stringify({
       experimental: { subagent_depth: options.subagentDepth ?? 3 },
       providers: { fixture: {

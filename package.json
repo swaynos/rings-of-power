@@ -34,18 +34,18 @@
     "pack:check": "npm pack --dry-run"
   },
   "peerDependencies": {
-    "@opencode/plugin": "2.4.5",
-    "@opencode/schema": "2.4.5",
+    "@opencode/plugin": "2.4.3",
+    "@opencode/schema": "2.4.3",
     "effect": "4.1.0",
-    "@opencode/core": "2.4.5"
+    "@opencode/core": "2.4.3"
   },
   "devDependencies": {
-    "@opencode/plugin": "2.4.5",
-    "@opencode/schema": "2.4.5",
-    "@opencode/sdk": "2.4.5",
+    "@opencode/plugin": "2.4.3",
+    "@opencode/schema": "2.4.3",
+    "@opencode/sdk": "2.4.3",
     "@types/node": "24.10.1",
     "effect": "4.1.0",
     "typescript": "5.9.3",
-    "@opencode/core": "2.4.5"
+    "@opencode/core": "2.4.3"
   }
 }

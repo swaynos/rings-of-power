@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { join } from "node:path";
-import { Deferred, Effect, Schema, Stream, type Scope } from "effect";
+import { DateTime, Deferred, Effect, Schema, Stream, type Scope } from "effect";
 import { Plugin } from "@opencode/plugin/effect";
 import type { OpenCodeEvent } from "@opencode/sdk/effect";
 import { fixtureResponse } from "./responses.js";
@@ -10,7 +10,7 @@ import { AbsolutePath } from "@opencode/schema/schema";
 import { fixture, roleModel, ownerAgent, response } from "./fixture.js";
 import { Store } from "../src/store.js";
 import { Engine } from "../src/engine.js";
-import { admissionKey } from "../src/native-lifecycle.js";
+import { admissionKey, busy } from "../src/native-lifecycle.js";
 import { Session } from "@opencode/schema/session";
 import type { SessionMessage } from "@opencode/schema/session-message";
 import { access, cp, mkdir, mkdtemp, readFile, writeFile } from "node:fs/promises";
@@ -23,6 +23,75 @@ async function preserveRecovery(root: string, label: string) {
   console.log(JSON.stringify({ contract: label, artifacts: target }));
 }
 const controlResponse = (index: number, input: object) => fixtureResponse(index, { id: `fc_${index}_0`, type: "function_call", call_id: `call_${index}_0`, name: "rings_control", arguments: JSON.stringify(input) }, true);
+
+test("post-closure cancellation recovers native context interruption with stale busy projection and no extra inference", { timeout: 30000 }, async () => {
+  let store!: Store; let requests = 0; let started = false; let accepting = false;
+  let queuedWake = false; let afterCloseRequests = 0; let postCloseStarts = 0;
+  const probe = Plugin.define({
+    id: "test-queued-wake-at-acceptance",
+    effect: ctx => Effect.gen(function* () {
+      yield* ctx.tool.hook("execute.before", event => Effect.gen(function* () {
+        if (queuedWake || event.tool !== "execute" || !(event.input as { code?: string }).code?.includes("tools.rings.accept(")) return;
+        queuedWake = true;
+        // A real native wake queued while the closing GM's tool is still in its
+        // caller turn. It must be fenced, not allowed to infer after closure.
+        yield* ctx.session.synthetic({ sessionID: event.sessionID, text: "Queued pre-closure notification; do not run new work.", delivery: "queue", resume: true });
+      }).pipe(Effect.orDie));
+      yield* ctx.event.subscribe({ types: ["session.execution.started"] }).pipe(Stream.runForEach(event => Effect.sync(() => {
+        const w = store?.list()[0];
+        if (w?.state === "closed" && event.data.sessionID === w.actors.gm?.sessionID) postCloseStarts++;
+      })), Effect.forkScoped);
+    }),
+  });
+  const f = await fixture(async body => {
+    const index = ++requests; const w = store?.list()[0];
+    if (body.model === "ash-nazg" && !started) {
+      started = true;
+      return response(index, { name: "rings_start", arguments: { interpretation: "Bounded native closure recovery", constraints: "Read only", acceptance: "All Three and current passing evidence; settled native cancellation" } });
+    }
+    if (w?.state === "closed" && body.model === "rings-game-master") { afterCloseRequests++; return response(index); }
+    if (body.model === "rings-game-master" && w) {
+      if (!Object.values(w.reviews).some(r => r.milestone === "plan")) return response(index, { name: "rings_plan", arguments: { milestone: "plan", artifact: "closure-plan", question: "Review this read-only lifecycle check" } });
+      if (Object.values(w.reviews).some(r => r.milestone === "plan" && r.state !== "answered")) return response(index);
+      if (!Object.keys(w.evidence).length) return response(index, { name: "rings_evidence", arguments: { artifact: "closure fixture", identity: "closure-v1", method: "Scripted native lifecycle check", result: "pass", behavior: "Bounded fixture completed", limits: "No paid model or artifact-quality claim" } });
+      if (!Object.values(w.reviews).some(r => r.milestone === "acceptance")) return response(index, { name: "rings_plan", arguments: { milestone: "acceptance", artifact: "closure-v1", question: "Review integrated current fixture evidence" } });
+      if (!accepting && Object.values(w.reviews).every(r => r.state === "answered")) {
+        accepting = true;
+        return response(index, { name: "rings_accept", arguments: { artifact: "closure-v1", evidence: Object.keys(w.evidence), summary: "Current evidence and all Three answered plan/acceptance opportunities" } });
+      }
+    }
+    if (w) {
+      const perspective = body.model?.replace("rings-", "");
+      const review = Object.values(w.reviews).find(r => r.perspective === perspective && r.state === "pending");
+      if (review) return response(index, { name: "rings_review_result", arguments: { review: review.id, response: "Inspected fixture boundary and current evidence; no material concern." } });
+    }
+    return response(index);
+  }, { plugins: [probe] });
+  store = new Store(join(f.root, "council.sqlite"));
+  try { await Effect.runPromise(Effect.scoped(Effect.gen(function* (): Effect.fn.Return<void, unknown, Scope.Scope> {
+    const host = yield* f.host;
+    const root = yield* host.session.create({ agent: ownerAgent, model: roleModel("ash-nazg"), location: Location.Ref.make({ directory: AbsolutePath.make(f.directory) }) });
+    yield* host.session.prompt({ sessionID: root.id, text: "Run a bounded read-only closure check." });
+    yield* Effect.gen(function* () { while (store.list()[0]?.state !== "closed") yield* Effect.sleep("10 millis"); }).pipe(Effect.timeout("10 seconds"));
+    const gm = Session.ID.make(store.list()[0]!.actors.gm!.sessionID!);
+    yield* host.session.wait({ sessionID: gm }).pipe(Effect.timeout("5 seconds"));
+    yield* host.session.wait({ sessionID: root.id }).pipe(Effect.timeout("5 seconds"));
+    assert.ok(queuedWake && postCloseStarts > 0, "exercise the actual queued native execution crossing, not a fabricated cancellation");
+    const native = yield* host.session.get({ sessionID: gm });
+    assert.ok(busy(native, DateTime.toEpochMillis), "fixture reproduces stale persisted busy metadata after positive native idle join");
+    console.log(JSON.stringify({ contract: "post-closure-before-cancellation-recovery", state: store.list()[0]!.state, queuedWake, postCloseStarts, nativeIdleJoinCompleted: true, nativeBusyProjection: true, cancellation: store.list()[0]!.cancellations[gm] }));
+    yield* Effect.gen(function* () { while (store.list()[0]!.cancellations[gm] !== "confirmed") yield* Effect.sleep("20 millis"); }).pipe(Effect.timeout("5 seconds"));
+    const settled = store.list()[0]!;
+    assert.equal(settled.state, "closed"); assert.equal(settled.acceptedArtifact, "closure-v1");
+    assert.equal(Object.values(settled.reviews).length, 6);
+    assert.ok(Object.values(settled.reviews).every(r => r.state === "answered"));
+    assert.deepEqual(settled.background, {}); assert.equal(afterCloseRequests, 0);
+    const n = requests;
+    yield* Effect.sleep("1100 millis");
+    assert.equal(requests, n, "cancellation recovery must not wake any model");
+    console.log(JSON.stringify({ contract: "post-closure-native-idle-join", gm, nativeBusyProjection: true, postCloseStarts, cancellation: settled.cancellations[gm], afterCloseRequests }));
+  }))); } finally { store.close(); await preserveRecovery(f.root, "post-closure-cancellation"); }
+});
 
 test("reload preserves identities, delivers an uncertain message once, and does not replay native starts", { timeout: 30000 }, async () => {
   let requests = 0; let started = false; let store!: Store; let rootID!: Session.ID;

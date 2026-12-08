@@ -84,7 +84,10 @@ test("a concrete concern receives a direct response before a fresh native Wizard
     assert.equal(Object.values(w.assignments)[0]!.state, "accepted");
     assert.equal(Object.values(w.dispatches).filter(d => ["pending", "starting", "uncertain", "failed"].includes(d.state)).length, 0);
     for (const [path, original] of preserved) assert.equal(yield* Effect.promise(() => readFile(join(f.directory, path), "utf8")), original, `Read-only investigation preserves ${path}`);
-    assert.deepEqual(store.replay(w.id), w);
+    // File checks above yield to the native scheduler, which may commit later
+    // bookkeeping. Compare replay with a current projection in one sync turn.
+    const current = store.get(w.id)!;
+    assert.deepEqual(store.replay(w.id), current);
     console.log(JSON.stringify({ contract: "native-wizard-dispute", root: root.id, directResponseEvent: responseIndex + 1, wizardEvent: wizardIndex + 1, observed, expected: 108, wizard: wizard[0]!.id }));
     yield* host.session.command({ sessionID: root.id, name: "rings-stop", text: "" });
   }))); } finally { store.close(); }

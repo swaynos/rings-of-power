@@ -159,8 +159,8 @@ try {
 
   const info = await api("get", "/api/info");
   const cliVersion = (await execute("opencode", ["--version"], { cwd: directory, env, timeout: 10000 })).stdout.trim();
-  assert.equal(info.version, "2.4.5");
-  assert.match(cliVersion, /^(?:opencode\s+)?v?2\.4\.5$/);
+  assert.ok(isSupportedOpenCodeVersion(info.version), "Unsupported native server version");
+  assert.equal(cliVersion.replace(/^(?:opencode\s+)?v?/, ""), info.version, "CLI/server version mismatch");
 
   const providersResponse = await api("get", `/api/provider?${query}`);
   const providerList = (Array.isArray(providersResponse?.data) ? providersResponse.data : []) as Array<{ id: string }>;
@@ -205,7 +205,7 @@ try {
     opencode: detectedVersion,
     serverVersion: info.version,
     serverPID: info.pid,
-    cliVersion: "2.4.5",
+    cliVersion: info.version,
     pluginPackage,
     providers,
     modelRequests,

@@ -1,4 +1,4 @@
-import { Cause, DateTime, Effect, Result, Schema, Stream } from "effect";
+import { Cause, DateTime, Effect, Option, Result, Schema, Stream } from "effect";
 import { Agent, Plugin, Tool } from "@opencode/plugin/effect";
 import { SessionMessage } from "@opencode/schema/session-message";
 import { Session } from "@opencode/schema/session";
@@ -14,10 +14,10 @@ import { council } from "./view.js";
 import { Council } from "./rpc.js";
 import { Admissions, actorMode, admissionKey, authorizedActor, busy, confirmedAdmission, currentDispatch, definiteNativeRefusal, intersectNativePolicies, invalidateObserved, nativeEnvelopeText, nativeOutcome, noPending, observe, positiveEnvelopeReceipt, queueNativeNotice, readOnlyPermission, readOnlyTool, recoverIteration, terminalParentReceipt } from "./native-lifecycle.js";
 export { primaryAgent, roleAgents, ringsAgents } from "./roles.js";
-export const compatibility = { minimum: "2.4.5", tested: "2.4.5", effect: "4.1.0" } as const;
+export const compatibility = { minimum: "2.4.3", tested: "2.4.5", effect: "4.1.0" } as const;
 export const isSupportedOpenCodeVersion = (version: string) => {
   const match = /^v?2\.(\d+)\.(\d+)(?:\+[^ ]+)?$/.exec(version);
-  return !!match && (Number(match[1]) > 4 || Number(match[1]) === 4 && Number(match[2]) >= 5);
+  return !!match && (Number(match[1]) > 4 || Number(match[1]) === 4 && Number(match[2]) >= 3);
 };
 export const asToolError = <A, R>(effect: Effect.Effect<A, unknown, R>) => effect.pipe(Effect.catchCause(cause => {
   if (Cause.hasInterrupts(cause)) return Effect.interrupt;
@@ -87,11 +87,30 @@ export const buildPlugin = (options: { statePath?: string; reviewWindow?: number
           Effect.timeout("5 seconds"),
           Effect.andThen(Effect.gen(function* () {
             const native = yield* ctx.session.get({ sessionID: Session.ID.make(sid) });
-            yield* change(id, `cancel-confirm:${sid}:${randomUUID()}`, s => {
+            let idle = !busy(native, DateTime.toEpochMillis);
+            let joined = false;
+            if (!idle && w.state === "closed") {
+              const busyAtInspection = native.time.busy && DateTime.toEpochMillis(native.time.busy);
+              // A queued post-close wake is fenced at context preparation. The
+              // native coordinator can finish that interrupted run without
+              // updating its historical busy/idle projection. Do not infer idle
+              // from interrupt's acknowledgement or active-list absence: join
+              // the actual coordinator AFTER our interrupt request, bounded so
+              // cancelling the current caller can never wait on itself forever.
+              joined = Option.isSome(yield* ctx.session.wait({ sessionID: Session.ID.make(sid) }).pipe(Effect.timeoutOption("50 millis")));
+              if (joined) {
+                const after = yield* ctx.session.get({ sessionID: Session.ID.make(sid) });
+                // A newer busy epoch invalidates this join's evidence. Native
+                // execution-start also re-arms the durable cancellation token.
+                idle = !busy(after, DateTime.toEpochMillis) || busyAtInspection !== undefined && !!after.time.busy
+                  && DateTime.toEpochMillis(after.time.busy) === busyAtInspection;
+              }
+            }
+            yield* change(id, `cancel-confirm:${sid}:${joined ? "native-idle-join:" : ""}${randomUUID()}`, s => {
               if (s.generation !== w.generation || revision(s) !== revision(w) || s.cancellations[sid] !== status) return;
               const crossing = Object.values(s.background).some(b => b.sessionID === sid && b.kind === "delivery-admission")
                 || Object.values(s.dispatches).some(d => !!s.background[admissionKey(d.id)] && (d.sessionID === sid || d.observedSessions?.includes(sid)));
-              s.cancellations[sid] = crossing || busy(native, DateTime.toEpochMillis) ? "unconfirmed: native admission or execution remains in flight" : "confirmed";
+              s.cancellations[sid] = crossing || !idle ? "unconfirmed: native admission or execution remains in flight" : "confirmed";
               if (s.cancellations[sid] === "confirmed") delete s.background[`execution:${sid}`];
             });
           })),
@@ -369,7 +388,8 @@ export const buildPlugin = (options: { statePath?: string; reviewWindow?: number
       })) });
       editor.add({ name: "plan", description: "Create all Three review opportunities for a plan, material change, or integrated acceptance.", input: toolInput(Schema.Struct({ milestone: Schema.Literals(["plan", "change", "acceptance"]), artifact: artifactKey, question: text })), options: { namespace: "rings", codemode: true, pinned: true }, execute: (i, c) => asToolError(Effect.gen(function* () { const w = yield* current(c.sessionID); return yield* after(yield* sync(() => engine.plan(w.id, c.sessionID, op(c), i.milestone, i.artifact, i.question)), c); })) });
       editor.add({ name: "message", description: "Send an attributed message. Most participants address gm; the Game Master can address all actors.", input: toolInput(Schema.Struct({ to: text, text })), options: { namespace: "rings", codemode: true, pinned: true }, execute: (i, c) => asToolError(Effect.gen(function* () { const w = yield* current(c.sessionID); return yield* after(yield* sync(() => engine.message(w.id, c.sessionID, op(c), i.to, i.text)), c); })) });
-      editor.add({ name: "assign", description: "Assign a bounded worker, owned outcome, or concrete Wizard investigation. Native permission and depth checks apply.", input: toolInput(Schema.Struct({ role: Schema.Literals(["owner", "worker", "wizard"]), objective: text, boundaries: text, acceptance: text, dependencies: strings, writes: strings, dispute: Schema.optionalKey(text) })), options: { namespace: "rings", codemode: true, pinned: true }, execute: (i, c) => asToolError(Effect.gen(function* () { const w = yield* current(c.sessionID); return yield* after(yield* sync(() => engine.assign(w.id, c.sessionID, op(c), { ...i, dependencies: [...i.dependencies], writes: [...i.writes] })), c); })) });
+      // Optional for ordinary worker/owner assignments; a Wizard needs an exact concern reference.
+      editor.add({ name: "assign", description: "Assign a bounded worker, owned outcome, or concrete Wizard investigation. Native permission and depth checks apply.", input: toolInput(Schema.Struct({ role: Schema.Literals(["owner", "worker", "wizard"]), objective: text, boundaries: text, acceptance: text, dependencies: strings, writes: strings, dispute: Schema.optionalKey(text.annotate({ description: "For a Wizard, the EXACT existing concern ID (concern-...) from rings.status/the review record. Never the question, claim, or descriptive prose. The concern must remain unresolved and have a direct response attempt." })) })), options: { namespace: "rings", codemode: true, pinned: true }, execute: (i, c) => asToolError(Effect.gen(function* () { const w = yield* current(c.sessionID); return yield* after(yield* sync(() => engine.assign(w.id, c.sessionID, op(c), { ...i, dependencies: [...i.dependencies], writes: [...i.writes] })), c); })) });
       editor.add({ name: "evidence", description: "Record an observed check. This is evidence reported by an actor, not independent acceptance.", input: toolInput(Schema.Struct({ artifact: text.annotate({ description: "Source path or description of the checked artifact." }), identity: artifactKey, method: text, result: Schema.Literals(["pass", "fail", "unverified"]), behavior: text, limits: Schema.String })), options: { namespace: "rings", codemode: true, pinned: true }, execute: (i, c) => asToolError(Effect.gen(function* () { const w = yield* current(c.sessionID); const next = yield* sync(() => engine.evidence(w.id, c.sessionID, op(c), i)); return { content: JSON.stringify({ evidenceID: `evidence-${stable(op(c))}`, workflow: next.id }) }; })) });
       editor.add({ name: "result", description: "Report an assigned outcome with current passing evidence IDs for acceptance. Preserve baseline failure IDs in report text, not in the acceptance evidence selection. This does not accept the outcome.", input: toolInput(Schema.Struct({ assignment: text, report: text, evidence: strings })), options: { namespace: "rings", codemode: true, pinned: true }, execute: (i, c) => asToolError(Effect.gen(function* () { const w = yield* current(c.sessionID); return yield* after(yield* sync(() => engine.result(w.id, c.sessionID, op(c), i.assignment, i.report, [...i.evidence])), c); })) });
       editor.add({ name: "accept_assignment", description: "Accept an owned reported assignment only after native reporter/descendant quiescence and passing current evidence.", input: toolInput(Schema.Struct({ assignment: text })), options: { namespace: "rings", codemode: true, pinned: true }, execute: (i, c) => asToolError(Effect.gen(function* () {

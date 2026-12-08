@@ -31,15 +31,23 @@ function inputSchema(S: typeof Schema) {
 }
 const good = { name: "fixture", mode: "start", detail: { path: "local", tags: ["read"] }, items: [{ name: "bounded", enabled: true }] };
 
+// OpenCode 2.4.3 exposes decoding through execute, not a separate decode export.
+// This probe executor uses no context services; only the native codemode flag is read.
+const decode = (tool: Parameters<typeof Runtime.execute>[0], input: unknown, codemode: boolean) => Effect.gen(function* () {
+  let decoded: unknown;
+  yield* Runtime.execute({ ...tool, execute: value => { decoded = value; return Effect.succeed({ content: "" }); } }, input, { codemode } as Parameters<typeof Runtime.execute>[2]);
+  return decoded;
+});
+
 for (const [label, S, wrap] of [["same-copy", Schema, toolInput], ["cross-copy", own.Schema, ownAdapter.toolInput]] as const) {
   const schema = inputSchema(S);
   const adapted = wrap(schema);
   const tool = { name: "probe", description: "Schema boundary fixture", input: adapted, execute: () => Effect.succeed({ content: "unused" }), options: { namespace: "fixture", codemode: true } };
   test(`${label}: native direct/codeMode decode and strict catalogue preserve optional nested arrays/literals`, async () => {
-    assert.deepEqual(await Effect.runPromise(Runtime.decode(tool, good, false)), good);
-    assert.deepEqual(await Effect.runPromise(Runtime.decode(tool, good, true)), good);
+    assert.deepEqual(await Effect.runPromise(decode(tool, good, false)), good);
+    assert.deepEqual(await Effect.runPromise(decode(tool, good, true)), good);
     const minimal = { name: "fixture", mode: "status", items: [] };
-    assert.deepEqual(await Effect.runPromise(Runtime.decode(tool, minimal, true)), minimal);
+    assert.deepEqual(await Effect.runPromise(decode(tool, minimal, true)), minimal);
     const expected = Runtime.definition({ ...tool, input: inputSchema(Schema) }, true).inputSchema;
     assert.deepEqual(Runtime.definition(tool, true).inputSchema, expected);
     assert.equal(expected.additionalProperties, false);
@@ -58,7 +66,7 @@ for (const [label, S, wrap] of [["same-copy", Schema, toolInput], ["cross-copy",
   ] as const) test(`${label}: rejects ${reason} without passing unknown input`, async () => {
     const result = await adapted["~standard"].validate(invalid);
     assert.ok(result.issues?.length);
-    await assert.rejects(() => Effect.runPromise(Runtime.decode(tool, invalid, true)), /Invalid arguments/);
+    await assert.rejects(() => Effect.runPromise(decode(tool, invalid, true)), /Invalid arguments/);
     await assert.rejects(() => Effect.runPromise(Schema.decodeUnknownEffect(inputSchema(Schema))(invalid, { onExcessProperty: "error" })));
   });
 }

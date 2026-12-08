@@ -16,9 +16,9 @@ test("the delivered configuration has one visible identity, seven explicit inter
   assert.match(instructions["ash-nazg"]!, /one human-facing identity/);
   assert.match(instructions["rings-game-master"]!, /invites all Three automatically/);
 });
-test("the current runtime contract accepts stable V2 releases from 2.4.5 only", () => {
-  for (const v of ["2.4.5", "v2.4.5", "2.4.12", "2.5.0", "2.10.0", "2.4.5+build"]) assert.equal(isSupportedOpenCodeVersion(v), true, v);
-  for (const v of ["2.3.0", "2.4.4", "2.4.5-rc.1", "3.0.0", "invalid"]) assert.equal(isSupportedOpenCodeVersion(v), false, v);
+test("the current runtime contract accepts stable V2 releases from 2.4.3 only", () => {
+  for (const v of ["2.4.3", "v2.4.3", "2.4.4", "2.4.5", "2.4.12", "2.5.0", "2.10.0", "2.4.3+build"]) assert.equal(isSupportedOpenCodeVersion(v), true, v);
+  for (const v of ["2.3.0", "2.4.2", "2.4.3-rc.1", "3.0.0", "invalid"]) assert.equal(isSupportedOpenCodeVersion(v), false, v);
 });
 test("native denial feedback and interruption are not converted into successful tool output", async () => {
   const denied = new Tool.Error({ message: "Scope denied" });

@@ -15,6 +15,7 @@ import { dirname, isAbsolute, join, relative, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 import { promisify } from "node:util";
 import { fixtureTurnResponse } from "./responses.js";
+import { isSupportedOpenCodeVersion } from "../src/plugin.js";
 
 const execute = promisify(execFile);
 const args = process.argv.slice(2);
@@ -161,7 +162,7 @@ try {
   server.once("exit", () => { closed = true; });
   await until("isolated service", () => api("GET", "/api/info"));
   await until("before plugin/RPC", async () => { const p = await probe(); return p.epoch === "before" && p.ticks >= 2 && p; });
-  const initial = await snapshot("before"); assert.equal(data(initial.info).version, "2.4.5"); assert.deepEqual(data(initial.providers).map((p: any) => p.id), ["counter"]);
+  const initial = await snapshot("before"); assert.ok(isSupportedOpenCodeVersion(data(initial.info).version)); assert.deepEqual(data(initial.providers).map((p: any) => p.id), ["counter"]);
   for (const role of ["rings-game-master", "rings-nenya", "rings-vilya", "rings-narya"]) assert.equal((initial.agents[role] as any).model, undefined, `${role} unexpectedly had an explicit model before the swap`);
   const beforeStart = requests.length; const oldSession = await turn("build", "Before swap: native depth three must be denied at depth two");
   await until("before native family settled", async () => { const all = data(await api("GET", `/api/session?${query}`)); const rows = Array.isArray(all) ? all : []; return rows.some((s: any) => s.agent === "depth-two") && rows.every((s: any) => !s.time?.busy || s.time?.idle) && rows; });
@@ -178,7 +179,7 @@ try {
   const current = await until("new same-ID plugin scope", async () => { const p = await probe(); return p.epoch === "after" && p.ticks >= 3 && p; });
   assert.equal(reload.status, 204, "The one explicit location reload did not return its expected acknowledgement");
   assert.equal(current.pid, initial.probe.pid, "Real server PID changed"); assert.equal(closed, false);
-  const next = await snapshot("after"); assert.equal(data(next.info).version, "2.4.5"); assert.deepEqual(data(next.providers).map((p: any) => p.id), ["counter"]);
+  const next = await snapshot("after"); assert.equal(data(next.info).version, data(initial.info).version); assert.deepEqual(data(next.providers).map((p: any) => p.id), ["counter"]);
   const plugins = data(next.plugins); assert.equal(plugins.filter((p: any) => p.id === "rings-of-power").length, 1); assert.equal(plugins.find((p: any) => p.id === "rings-of-power").state.status, "active");
   const commands = data(next.commands); assert.equal(commands.filter((c: any) => c.name === "rings-doctor").length, 1);
   assert.deepEqual(next.agents["unrelated-agent"], initial.agents["unrelated-agent"]);

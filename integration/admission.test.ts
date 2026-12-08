@@ -173,7 +173,7 @@ async function durableAdmissionPhase(input: {
   const model = { providerID: Provider.ID.make("fixture"), id: Model.ID.make("fixture") };
   const stableID = SessionMessage.ID.make(input.stableID);
   const hostEffect = OpenCode.create<never>({
-    app: { version: "2.4.5" }, database: { path: join(input.root, "durable-native.db") },
+    app: { version: "2.4.3" }, database: { path: join(input.root, "durable-native.db") },
     config: { directory: input.config, project: false, claude: false, content: JSON.stringify({
       providers: { fixture: { package: "@opencode/ai/providers/openai-compatible/responses", settings: { baseURL: "http://fixture.invalid/v1", apiKey: "local-fixture", transport: "http" }, models: { fixture: { capabilities: { tools: true } } } } },
       agents: { "ash-nazg": { mode: "primary", model: "fixture/fixture", permissions: [{ action: "*", resource: "*", effect: "allow" }] } },

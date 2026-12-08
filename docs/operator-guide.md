@@ -2,7 +2,7 @@
 
 ## Installation and inspection
 
-Use OpenCode **2.4.5** for the tested native contract. Later V2 versions are not proven by the broad version check. Native permission-policy imports and hook behavior need revalidation on an upgrade.
+This checkout targets OpenCode **2.4.3** with exact package dependencies and a matching minimum-version gate. Initial compatibility with 2.4.3 was assumed at the operator's request rather than established by the full compatibility suite. The recorded full native validation remains for **2.4.5**, and the diagnostic retains that tested version. The SQLite repair and three original-root recovery admissions were subsequently verified in the running 2.4.3 service. Other V2 versions are not proven by the broad version check.
 
 Merge configuration; do not replace unrelated settings, permissions, models, or plugin entries. The server and terminal plugin lists must select the intended package. Verify available model IDs. Preserve the selected Ash Sol max, owner Terra high, and Wizard Sol max settings rather than copying conflicting sample values over them.
 
@@ -48,6 +48,12 @@ If admission remains in flight, the previous host outcome is unverifiable, or no
 Identify existing workflows and finish or stop them deliberately. The candidate supports only its current schema and invariants, with no automatic migration. Preserve unsupported legacy or development records for inspection. Do not rewrite their fields to satisfy new assertions.
 
 Rollback means restoring the earlier package and configuration with its own state. Do not point an older release at the candidate's store. Consult `implementation-status.md` for actual acceptance and cutover evidence; this guide is not that evidence.
+
+### Closed WAL stores and explicit legacy-root recovery
+
+Some SQLite runtimes cannot read a closed WAL database until its sidecars exist. Existing-store preflight first uses an ordinary read-only connection. Only a recognized `SQLITE_CANTOPEN` failure can use the fallback: it requires a regular, single-link, sidecar-free WAL file, validates an immutable private copy, and rechecks source identity and content before writable opening. A live WAL, shared-memory file, rollback journal, changed source, unsupported contract, or unrecognized error remains blocked. The live database is never opened as immutable.
+
+Repairing a store does not adopt legacy sessions. An operator can explicitly approve adoption of selected idle roots: preserve the complete native histories and unrelated metadata, archive the exact legacy `ringsControl` value, and start fresh current-engine coordination in those same roots. This is not legacy assignment migration. Existing child sessions remain historical and read-only. Inspect existing artifacts, terminal tool receipts, and external process state before commissioning any remaining work; an idle `succeeded` wrapper alone is not task-completion evidence.
 
 Late reports after closure remain separate observations, not accepted-result changes. Preserve useful traces when reporting defects. Remove sensitive objectives and evidence before sharing logs or stores. Never include credentials.
 

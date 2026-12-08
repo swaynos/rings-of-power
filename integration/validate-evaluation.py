@@ -1,9 +1,11 @@
 """Read-only validation of saved paid trial evidence against preregistered criteria."""
 import argparse
+import hashlib
 import json
 from pathlib import Path
 import sqlite3
 import sys
+from evaluation_judgment import assess_judgment, parse_judgment_document
 
 parser = argparse.ArgumentParser(description=__doc__)
 parser.add_argument("trials", nargs="+", type=Path)
@@ -16,6 +18,8 @@ candidate = json.loads(args.candidate_manifest.read_text()) if args.candidate_ma
 reports = []
 for trial in args.trials:
     failures = []
+    judgment_normalization = None
+    canonical_judgment = None
     try:
         result = json.loads((trial / "results.json").read_text())
         usage = result.get("usage", {})
@@ -66,12 +70,15 @@ for trial in args.trials:
         judgment_path = trial / "independent-judgment.json"
         if not judgment_path.exists(): failures.append("independent quality judgment missing")
         else:
-            j = json.loads(judgment_path.read_text())["judgment"]
-            if j.get("correctness") != "pass" or j.get("humanReportAccurate") is not True: failures.append("independent task-quality gate failed or unresolved")
-            if j.get("wizardRouting") in ["inappropriate", "unresolved"]: failures.append("independent routing gate failed or unresolved")
-            if result["release"] == "current" and any(j.get("perspectives", {}).get(p, {}).get("useful") is not True for p in ["nenya", "vilya", "narya"]): failures.append("useful participation not independently supported for all Three")
-        reports.append({"trial": str(trial), "pass": not failures, "metrics": metrics, "failures": failures})
+            raw_bytes = judgment_path.read_bytes()
+            source = {"path": str(judgment_path), "sha256": hashlib.sha256(raw_bytes).hexdigest()}
+            judgment_normalization = {"source": source, "unresolved": [{"path": "judgment", "reason": "JSON parsing or assessment unresolved"}]}
+            assessment = assess_judgment(parse_judgment_document(raw_bytes)["judgment"], require_perspectives=result["release"] == "current")
+            canonical_judgment = assessment["canonical"]
+            judgment_normalization = {**assessment["judgmentNormalization"], "source": source}
+            failures.extend(assessment["failures"])
+        reports.append({"trial": str(trial), "pass": not failures, "metrics": metrics, "failures": failures, "canonicalJudgment": canonical_judgment, "judgmentNormalization": judgment_normalization})
     except Exception as error:
-        reports.append({"trial": str(trial), "pass": False, "failures": ["validation unresolved: " + str(error)]})
+        reports.append({"trial": str(trial), "pass": False, "failures": ["validation unresolved: " + str(error)], "judgmentNormalization": judgment_normalization})
 print(json.dumps({"criteria": str(args.criteria), "pass": all(r["pass"] for r in reports), "trials": reports}, indent=2))
 sys.exit(0 if all(r["pass"] for r in reports) else 1)

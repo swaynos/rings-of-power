@@ -4,8 +4,9 @@ import { mkdtempSync, chmodSync, statSync, mkdirSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
-import { Cause, DateTime, Deferred, Effect, Exit, Fiber, Stream } from "effect";
+import { Cause, DateTime, Deferred, Effect, Exit, Fiber, Queue, Stream } from "effect";
 import { Tool } from "@opencode/plugin/effect";
+import * as NativeToolRuntime from "@opencode/core/tool/runtime";
 import { Store } from "../src/store.js";
 import { Engine } from "../src/engine.js";
 import { buildPlugin } from "../src/plugin.js";
@@ -25,8 +26,10 @@ function harness(options: { reviewWindow?: number } = {}) {
   const sessions: Record<string, any> = { ses_root: { id: "ses_root", agent: "ash-nazg", location: { directory: "/fixture" }, metadata: {}, time: {} } };
   const histories: Record<string, any[]> = {};
   const io = {
+    events: Stream.never as Stream.Stream<any>,
     synthetic: (_: any): Effect.Effect<any, any> => Effect.sync(() => { calls.synthetic++; return {}; }),
     interrupt: (i: any): Effect.Effect<any, any> => Effect.sync(() => { calls.interrupts.push(i.sessionID); }),
+    wait: (_: any): Effect.Effect<any, any> => Effect.never,
     native: (_: any, c: any): Effect.Effect<any, any, any> => Effect.gen(function* () { calls.creates++; yield* c.progress({ sessionID: "ses_child" }); return {}; }),
   };
   sessions.ses_child = { id: "ses_child", parentID: "ses_root", agent: "rings-game-master", location: { directory: "/fixture" }, metadata: {}, time: {} };
@@ -34,7 +37,7 @@ function harness(options: { reviewWindow?: number } = {}) {
   const context: any = {
     app: { version: "2.4.5" }, location: { directory: "/fixture", project: { canonical: "/fixture" } }, options: {},
     agent: { transform: () => Effect.void, get: () => Effect.succeed({ data: { model: { providerID: "fixture", id: "fixture" }, permissions: [] } }), list: () => Effect.succeed({ data: [] }) },
-    rpc: { register: () => Effect.void }, event: { subscribe: () => Stream.never },
+    rpc: { register: () => Effect.void }, event: { subscribe: () => io.events },
     permission: { hook: (name: string, fn: any) => Effect.sync(() => { hooks[`permission.${name}`] = fn; }) },
     tool: { list: () => Effect.succeed([{ id: "subagent", execute: (i: any, c: any) => io.native(i, c) }]), hook: (name: string, fn: any) => Effect.sync(() => { hooks[name] = fn; }), transform: (fn: any) => Effect.sync(() => fn({ namespace() {}, add(t: any) { tools[t.name] = t; } })) },
     command: { transform: (fn: any) => Effect.sync(() => fn({ add(c: any) { commands[c.name] = c; } })) },
@@ -43,6 +46,7 @@ function harness(options: { reviewWindow?: number } = {}) {
       context: (i: any) => Effect.succeed(histories[i.sessionID] ?? []),
       update: (i: any) => Effect.sync(() => Object.assign(sessions[i.sessionID], i)),
       synthetic: (i: any) => io.synthetic(i), interrupt: (i: any) => io.interrupt(i),
+      wait: (i: any) => io.wait(i),
       hook: (name: string, fn: any) => Effect.sync(() => { hooks[name] = fn; }),
     },
   };
@@ -112,6 +116,21 @@ test("only installed typed pre-admission permission/depth failures establish def
   assert.equal(definiteNativeRefusal(new Tool.Error({ message: "Subagent depth limit reached (3)." })), true);
   assert.equal(definiteNativeRefusal(new Error("Subagent denied: rings-worker")), false);
   assert.equal(definiteNativeRefusal(new Tool.Error({ message: "Subagent denied: rings-worker", error: { _tag: "Transport.Error" } })), false);
+});
+
+test("Wizard dispute annotation survives native codeMode projection without making worker dispute mandatory", async () => {
+  const f = harness();
+  await f.run(() => Effect.gen(function* () {
+    const schema = NativeToolRuntime.definition(f.tools.assign, true).inputSchema as {
+      required?: string[]; properties: Record<string, { type?: string; description?: string }>;
+    };
+    assert.equal(schema.properties.dispute!.type, "string");
+    assert.equal(schema.properties.dispute!.description, "For a Wizard, the EXACT existing concern ID (concern-...) from rings.status/the review record. Never the question, claim, or descriptive prose. The concern must remain unresolved and have a direct response attempt.");
+    assert.ok(!schema.required?.includes("dispute"));
+    const worker = { role: "worker", objective: "Bounded fixture", boundaries: "Read only", acceptance: "Report", dependencies: [], writes: [] };
+    const parsed = yield* Effect.promise(async () => f.tools.assign.input["~standard"].validate(worker));
+    assert.deepEqual(parsed, { value: worker });
+  }));
 });
 
 for (const transition of ["stop", "correction", "classification"] as const) {
@@ -296,6 +315,86 @@ test("closed workflows still retry orphan cancellation without waking a model", 
     assert.equal(f.store.get(f.id)!.state, "closed");
     assert.equal(f.calls.synthetic, 0); assert.equal(f.calls.creates, 0);
     assert.ok(attempts >= 2);
+  }));
+});
+
+test("post-closure cancellation joins native idle after accepted caller and queued wake, despite stale busy time", async () => {
+  const f = harness();
+  const queue = Effect.runSync(Queue.unbounded<any>());
+  f.io.events = Stream.fromQueue(queue);
+  f.engine.bind(f.id, f.d.id, "ses_child"); f.engine.transitionDispatch(f.id, f.d.id, "started");
+  f.engine.plan(f.id, "ses_child", "close-plan", "plan", "plan-v1", "Inspect the bounded plan");
+  for (const d of Object.values(f.store.get(f.id)!.dispatches).filter(d => d.actor !== "gm")) {
+    const sid = `ses_${d.actor}`;
+    f.sessions[sid] = { id: sid, agent: `rings-${d.actor}`, location: { directory: "/fixture" }, metadata: {}, time: {} };
+    f.engine.bind(f.id, d.id, sid); f.engine.transitionDispatch(f.id, d.id, "started");
+  }
+  for (const r of Object.values(f.store.get(f.id)!.reviews)) f.engine.reviewResult(f.id, `ses_${r.perspective}`, `answer:${r.id}`, r.id, "Inspected; no material concern");
+  f.engine.plan(f.id, "ses_child", "close-artifact", "acceptance", "artifact-v1", "Inspect integrated artifact");
+  for (const r of Object.values(f.store.get(f.id)!.reviews).filter(r => r.milestone === "acceptance")) f.engine.reviewResult(f.id, `ses_${r.perspective}`, `answer:${r.id}`, r.id, "Inspected current evidence; no material concern");
+  f.engine.evidence(f.id, "ses_child", "close-evidence", { artifact: "artifact", identity: "artifact-v1", method: "Deterministic current check", result: "pass", behavior: "Verified", limits: "Fixture" });
+  // The closing caller is legitimately still executing rings.accept.
+  f.sessions.ses_child.time = { busy: DateTime.makeUnsafe(200) };
+  await f.run(() => Effect.gen(function* () {
+    const idle = yield* Deferred.make<void>();
+    const joined = yield* Deferred.make<void>();
+    let joins = 0;
+    f.io.wait = i => Effect.gen(function* () {
+      assert.equal(i.sessionID, "ses_child");
+      joins++;
+      yield* Deferred.await(idle);
+      yield* Deferred.succeed(joined, undefined);
+    });
+    yield* f.tools.accept.execute({ artifact: "artifact-v1", evidence: Object.keys(f.store.get(f.id)!.evidence), summary: "Current checks and all Three responses support acceptance" },
+      { ...f.caller, sessionID: "ses_child", agent: "rings-game-master" });
+    assert.equal(f.store.get(f.id)!.state, "closed");
+    assert.deepEqual(f.store.get(f.id)!.cancellations, {});
+    const messagesAtClose = structuredClone(f.store.get(f.id)!.messages);
+    // Native pendingWake starts after acceptance, then the existing context
+    // fence interrupts before inference. Native may retain historical busy time.
+    yield* Queue.offer(queue, { id: "evt_queued_gm_wake", type: "session.execution.started", data: { sessionID: "ses_child" } });
+    yield* Effect.gen(function* () { while (!f.store.get(f.id)!.cancellations.ses_child) yield* Effect.sleep("5 millis"); });
+    const fenced = yield* f.hooks.context({ sessionID: "ses_child", agent: "rings-game-master", tools: {}, system: [] }).pipe(Effect.exit);
+    assert.ok(Exit.isFailure(fenced) && Cause.hasInterrupts(fenced.cause));
+    yield* Effect.gen(function* () { while (!f.calls.interrupts.includes("ses_child")) yield* Effect.sleep("5 millis"); });
+    assert.notEqual(f.store.get(f.id)!.cancellations.ses_child, "confirmed", "interrupt acknowledgement alone is not idle proof");
+    yield* Deferred.succeed(idle, undefined);
+    yield* Deferred.await(joined).pipe(Effect.timeout("3 seconds"));
+    yield* Effect.gen(function* () { while (f.store.get(f.id)!.cancellations.ses_child !== "confirmed") yield* Effect.sleep("5 millis"); }).pipe(Effect.timeout("3 seconds"));
+    const settled = f.store.get(f.id)!;
+    assert.equal(settled.state, "closed"); assert.equal(settled.acceptedArtifact, "artifact-v1");
+    assert.deepEqual(settled.messages, messagesAtClose);
+    assert.deepEqual(settled.background, {});
+    assert.ok(joins > 0); assert.equal(f.sessions.ses_child.time.idle, undefined, "do not forge native timestamps");
+    assert.equal(f.calls.creates, 0);
+  }));
+});
+
+for (const blocker of ["join-timeout", "join-error", "newer-execution", "delivery-admission", "dispatch-admission", "new-cancellation-token"] as const) test(`post-closure cancellation native idle join cannot bypass ${blocker}`, async () => {
+  const f = harness();
+  f.engine.bind(f.id, f.d.id, "ses_child"); f.engine.transitionDispatch(f.id, f.d.id, "started");
+  f.sessions.ses_child.time = { busy: DateTime.makeUnsafe(200) };
+  f.store.change(f.id, "historical-closed-busy-obligation", w => {
+    w!.state = "closed"; w!.acceptedArtifact = "historical"; w!.cancellations.ses_child = "pending:original";
+    if (blocker === "delivery-admission") w!.background[admissionKey("message")] = { sessionID: "ses_child", kind: "delivery-admission" };
+    if (blocker === "dispatch-admission") w!.background[admissionKey(f.d.id)] = { sessionID: "ses_root", kind: "native-admission:old-parent" };
+    return w!;
+  });
+  let joins = 0;
+  f.io.wait = () => Effect.suspend(() => {
+    joins++;
+    if (blocker === "join-timeout") return Effect.never;
+    if (blocker === "join-error") return Effect.fail(new Error("Native idle inspection unavailable"));
+    if (blocker === "newer-execution") f.sessions.ses_child.time.busy = DateTime.makeUnsafe(200 + joins);
+    if (blocker === "new-cancellation-token") f.store.change(f.id, `rearmed:${joins}`, w => { w!.cancellations.ses_child = `pending:rearmed:${joins}`; return w!; });
+    return Effect.void;
+  });
+  await f.run(() => Effect.gen(function* () {
+    assert.ok(joins > 0, "exercise actual idle-inspection branch during closed recovery");
+    assert.notEqual(f.store.get(f.id)!.cancellations.ses_child, "confirmed");
+    assert.equal(f.store.get(f.id)!.state, "closed");
+    assert.equal(f.sessions.ses_child.time.idle, undefined);
+    assert.equal(f.calls.creates, 0); assert.equal(f.calls.synthetic, 0);
   }));
 });
 

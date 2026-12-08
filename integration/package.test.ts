@@ -46,7 +46,7 @@ test("installed package loads and classifies a real native permission rejection 
     { ".": "./dist/src/plugin.js", "./tui": "./dist/src/tui.js", "./rpc": "./dist/src/rpc.js" });
   await Effect.runPromise(Effect.scoped(Effect.gen(function*(): Effect.fn.Return<void, unknown, Scope.Scope> {
     const host = yield* OpenCode.create<never>({
-      app: { version: "2.4.5" }, database: { path: join(root, "opencode.db") },
+      app: { version: "2.4.3" }, database: { path: join(root, "opencode.db") },
       config: { directory: config, project: false, claude: false, content: JSON.stringify({ plugins: [{ package: installed, options: { statePath: join(root, "loader-council.sqlite") } }] }) },
       models: { fetch: false, snapshot: false }, fs: { filewatcher: false, fff: false },
     });
@@ -70,9 +70,9 @@ test("installed package loads and classifies a real native permission rejection 
   // Resolve from the actual installed plugin and SDK entrypoints, not just
   // repository node_modules. Matching versions must NOT mask separate classes.
   const dependencies = [
-    ["@opencode/core", "2.4.5", "@opencode/core/permission"],
-    ["@opencode/plugin", "2.4.5", "@opencode/plugin/effect"],
-    ["@opencode/schema", "2.4.5", "@opencode/schema/session"],
+    ["@opencode/core", "2.4.3", "@opencode/core/permission"],
+    ["@opencode/plugin", "2.4.3", "@opencode/plugin/effect"],
+    ["@opencode/schema", "2.4.3", "@opencode/schema/session"],
     ["effect", "4.1.0", "effect"],
   ] as const;
   // These packages expose import-only exports. Use Node's real ESM resolver
@@ -118,7 +118,7 @@ test("installed package loads and classifies a real native permission rejection 
   const objective = "Exercise the installed Rings native permission rejection without external inference.";
   const native = await Effect.runPromise(Effect.scoped(Effect.gen(function* (): Effect.fn.Return<{ rootID: string; metadata: unknown; toolNames: string[] }, unknown, Scope.Scope> {
     const host = yield* OpenCode.create<never>({
-      app: { version: "2.4.5" }, database: { path: join(root, "native-opencode.db") },
+      app: { version: "2.4.3" }, database: { path: join(root, "native-opencode.db") },
       config: { directory: nativeConfig, project: false, claude: false, content: JSON.stringify({
         experimental: { subagent_depth: 3 },
         plugins: [{ package: installed, options: { statePath } }],
