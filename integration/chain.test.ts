@@ -1,79 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { Deferred, Effect, type Scope } from "effect";
-import type { Session } from "@opencode/schema/session";
-import { Location } from "@opencode/schema/location";
-import { AbsolutePath } from "@opencode/schema/schema";
-import { chain } from "./chain.js";
-import { fixture, ownerAgent, roleModel } from "./fixture.js";
-
-const location = (directory: string) => Location.Ref.make({ directory: AbsolutePath.make(directory) });
-
-test("chain supports multi-call turns and propagates custom text from multiple reviewers", { timeout: 30000 }, async () => {
-  const releaseVilya = Deferred.makeUnsafe<void>();
-  const done = Deferred.makeUnsafe<void>();
-
-  const script = chain({
-    "ash-nazg": [
-      {
-        calls: [
-          { name: "rings_review", arguments: { perspective: "nenya", prompt: "Inspect essential value." } },
-          { name: "rings_review", arguments: { perspective: "vilya", prompt: "Inspect edge-case assumptions." } },
-        ],
-      },
-      {
-        expect: ({ lastToolOutputs }) => {
-          assert.equal(lastToolOutputs.length, 2);
-        },
-        text: "Waiting for Nenya and Vilya.",
-      },
-      {
-        expect: ({ lastUserText }) => {
-          assert.match(lastUserText, /keep core numeric API clean/);
-        },
-        onStart: () => Effect.runSync(Deferred.succeed(releaseVilya, undefined)),
-        text: "Noted Nenya; waiting for Vilya.",
-      },
-      {
-        expect: ({ lastUserText, input }) => {
-          assert.match(lastUserText, /edge case on zero price/);
-          assert.match(JSON.stringify(input), /keep core numeric API clean/);
-        },
-        onStart: () => Effect.runSync(Deferred.succeed(done, undefined)),
-        text: "Both reviews integrated.",
-      },
-    ],
-    "rings-nenya": [
-      { text: "Nenya finding: keep core numeric API clean." },
-    ],
-    "rings-vilya": [
-      {
-        holdUntil: releaseVilya,
-        text: "Vilya finding: edge case on zero price.",
-      },
-    ],
-  });
-
-  const f = await fixture(script.fetch);
-  await Effect.runPromise(Effect.scoped(Effect.gen(function*(): Effect.fn.Return<void, unknown, Scope.Scope> {
-    const host = yield* f.host;
-    const owner = yield* host.session.create({
-      agent: ownerAgent,
-      model: roleModel("ash-nazg"),
-      location: location(f.directory),
-    });
-    yield* host.session.prompt({ sessionID: owner.id, text: "Consult Nenya and Vilya in parallel." });
-    yield* Deferred.await(done).pipe(Effect.timeout("10 seconds"));
-    yield* host.session.wait({ sessionID: owner.id }).pipe(Effect.timeout("5 seconds"));
-    const sessions = (yield* host.session.list({ directory: AbsolutePath.make(f.directory) })).data as Session.Info[];
-    for (const role of ["rings-nenya", "rings-vilya"]) {
-      const reviewer = sessions.find((s) => s.parentID === owner.id && s.agent === role);
-      assert.ok(reviewer, `Expected ${role} session`);
-      yield* host.session.wait({ sessionID: reviewer.id }).pipe(Effect.timeout("5 seconds"));
-    }
-    script.assertComplete();
-  })));
-});
+import { chain, parseTurn } from "./chain.js";
 
 test("chain records assertion failures, extra turns, and unconsumed scripted turns", async () => {
   const makeRequest = (model: string, userText: string) => {
@@ -125,50 +52,21 @@ test("chain records assertion failures, extra turns, and unconsumed scripted tur
   assert.throws(() => unconsumedScript.assertComplete(), /Unconsumed scripted turns: ash-nazg \(1 left\)/);
 });
 
-test("chain holdUntil gate respects AbortSignal on idle rings-stop cancellation", { timeout: 30000 }, async () => {
-  const workerStarted = Deferred.makeUnsafe<void>();
-  const neverReleased = Deferred.makeUnsafe<void>();
-
-  const script = chain({
-    "ash-nazg": [
-      {
-        calls: [
-          {
-            name: "subagent",
-            arguments: { agent: "rings-worker", description: "Long worker", prompt: "Wait on gate." },
-          },
-        ],
-      },
-      { text: "Waiting for worker." },
+test("native fixture assertions identify the exact call output rather than a passing historical result", () => {
+  const body = {
+    model: "rings-game-master",
+    input: [
+      { type: "message", role: "user", content: [{ type: "input_text", text: "Recheck the integrated result" }] },
+      { type: "function_call_output", call_id: "earlier-worker-check", output: "# pass 4\n# fail 0\n" },
+      { type: "function_call_output", call_id: "fresh-gm-check", output: [{ type: "text", text: "# pass 2\n# fail 2\n" }] },
+      { type: "message", role: "user", content: [{ type: "input_text", text: "[internal] another queued status notice" }] },
     ],
-    "rings-worker": [
-      {
-        onStart: () => Effect.runSync(Deferred.succeed(workerStarted, undefined)),
-        holdUntil: neverReleased,
-        text: "Should never complete.",
-      },
-    ],
-  });
-
-  const f = await fixture(script.fetch);
-  await Effect.runPromise(Effect.scoped(Effect.gen(function*(): Effect.fn.Return<void, unknown, Scope.Scope> {
-    const host = yield* f.host;
-    const owner = yield* host.session.create({
-      agent: ownerAgent,
-      model: roleModel("ash-nazg"),
-      location: location(f.directory),
-    });
-    yield* host.session.prompt({ sessionID: owner.id, text: "Start worker and wait." });
-    yield* Deferred.await(workerStarted).pipe(Effect.timeout("5 seconds"));
-    yield* host.session.wait({ sessionID: owner.id }).pipe(Effect.timeout("5 seconds"));
-    yield* host.session.command({ sessionID: owner.id, name: "rings-stop", text: "" });
-    const sessions = (yield* host.session.list({ directory: AbsolutePath.make(f.directory) })).data as Session.Info[];
-    const child = sessions.find((s) => s.parentID === owner.id);
-    assert.ok(child);
-    yield* host.session.wait({ sessionID: child.id }).pipe(Effect.timeout("5 seconds"));
-    assert.equal((yield* host.session.get({ sessionID: child.id })).outcome, "interrupted");
-    yield* host.session.wait({ sessionID: owner.id }).pipe(Effect.timeout("5 seconds"));
-    assert.equal((yield* host.session.get({ sessionID: owner.id })).metadata?.ringsControl?.stopped, true);
-    script.assertComplete();
-  })));
+    tools: [],
+  };
+  const request = new Request("http://fixture.invalid/v1/responses", { method: "POST", body: JSON.stringify(body) });
+  const turn = parseTurn(body, request);
+  assert.equal(turn.lastToolOutputs.length, 0, "A queued message does not make historical output the latest tool result");
+  assert.equal(turn.toolOutputs.find(o => o.call_id === "fresh-gm-check")!.output, "# pass 2\n# fail 2\n");
+  assert.doesNotMatch(turn.toolOutputs.find(o => o.call_id === "fresh-gm-check")!.output, /fail 0/);
+  assert.equal(turn.toolOutputs.find(o => o.call_id === "never-executed"), undefined);
 });

@@ -1,45 +1,59 @@
+// Current contract only. Merge without replacing unrelated settings or permissions.
 {
   "$schema": "https://opencode.ai/config.json",
-  // Merge with existing settings. Do not replace your permissions or default agent.
-  "plugins": ["/absolute/path/to/rings-of-power"],
+  "plugins": [
+    "/absolute/path/to/rings-of-power"
+  ],
   "experimental": {
-    "subagent_depth": 2
+    "subagent_depth": 3
   },
   "agents": {
     "ash-nazg": {
-      "description": "Ash nazg - coordinator. Complete the objective. Build, investigate, and coordinate as needed.",
+      "description": "Ash-nazg. Receive the objective, propose approaches, and communicate with the Game Master.",
       "mode": "primary",
       "hidden": false
     },
-    "rings-worker": {
-      "description": "Nine - worker. Investigate, build, test, and correct an assignment.",
+    "rings-game-master": {
+      "description": "Game Master. Coordinate participation and outcomes fairly.",
       "mode": "subagent",
-      "hidden": true
+      "hidden": true,
+      "model": "openai/gpt-6-luna#max"
     },
     "rings-owner": {
-      "description": "Seven - owner. Own an outcome. Build, delegate, integrate, and verify.",
+      "description": "Seven. Own an outcome, delegate, integrate, and verify.",
       "mode": "subagent",
-      "hidden": true
+      "hidden": true,
+      "model": "openai/gpt-6.1-terra#max"
+    },
+    "rings-worker": {
+      "description": "Nine. Perform a bounded assignment.",
+      "mode": "subagent",
+      "hidden": true,
+      "model": "openai/gpt-6-luna#max"
     },
     "rings-nenya": {
-      "description": "Nenya - value. Preserve essential value, not clutter.",
+      "description": "Nenya. Protect essential value and simplicity.",
       "mode": "subagent",
-      "hidden": true
+      "hidden": true,
+      "model": "openai/gpt-6.1-sol#high"
     },
     "rings-vilya": {
-      "description": "Vilya - reasoning. Challenge reasoning, assumptions, and interactions.",
+      "description": "Vilya. Challenge reasoning and assumptions.",
       "mode": "subagent",
-      "hidden": true
+      "hidden": true,
+      "model": "openai/gpt-6.1-sol#high"
     },
     "rings-narya": {
-      "description": "Narya - cohesion. Preserve cohesion and comprehensibility.",
+      "description": "Narya. Protect cohesion and comprehensibility.",
       "mode": "subagent",
-      "hidden": true
+      "hidden": true,
+      "model": "openai/gpt-6.1-sol#high"
     },
     "rings-wizard": {
-      "description": "Wizard - tie-breaker. Investigate a dispute and recommend a resolution from evidence.",
+      "description": "Wizard. Investigate an unresolved dispute independently.",
       "mode": "subagent",
-      "hidden": true
+      "hidden": true,
+      "model": "openai/gpt-6.1-sol#high"
     }
   }
 }

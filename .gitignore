@@ -9,3 +9,7 @@ dist/
 
 *.md
 !README.md
+
+!docs/*.md
+!examples/scenarios/*/PROJECT.md
+__pycache__/

@@ -1,45 +1,22 @@
-# Writing guide
+# Writing rules
 
-Use a practical house style approximately aligned with ASD-STE100. This is a
-readability target, not certification or a calculated compliance percentage.
-The rules below do not claim full dictionary or standard compliance.
+Use short sentences and concrete terms. Give one instruction per sentence where practical. Use the same term for the same concept. State the responsible actor and required result.
 
-## House rules
+Separate observations, actor claims, recommendations, and unverified behavior. Cite the command or source, artifact revision, result, exercised behavior, and limits. Do not turn a model judgment into independent proof.
 
-- Give one main instruction or fact per sentence.
-- Use active voice and name the actor.
-- Put a necessary condition before the action.
-- Use one term consistently for each concept.
-- Aim for no more than 20 words in procedural sentences.
-- Aim for no more than 25 words in descriptive sentences.
-- Use numbered steps for procedures.
-- Distinguish observations, assumptions, and proposals.
-- State uncertainty when it affects a decision.
-- Preserve exact identifiers, commands, paths, quotations, and errors.
-- Use technical vocabulary when it improves precision.
-- Avoid roleplay, persuasion, praise, and filler in operational messages.
-- Preserve meaning before shortening text.
+Use these distinctions consistently:
 
-Sentence length is a review signal. Do not sacrifice precision to meet a count.
-Human-facing conversation remains natural. Deliverables follow their audience.
-Do not invoke a model solely to polish routine messages. Use automatic
-structural checks. Request correction when missing or ambiguous information
-prevents safe interpretation or continued work.
+- A message receipt is not an assignment result or acceptance.
+- A completed model turn is not a completed outcome.
+- `unavailable` notification is not an admitted review with a missing response.
+- Neither silence nor missing participation is agreement.
+- Retained applicability is not a fresh observation.
+- Fresh assignment evidence is not fresh integrated acceptance evidence.
+- A native interrupt receipt is not confirmed quiescence.
+- Unknown creation is not a failed start or permission to replay it.
+- A parent role profile is not an inherited explicit session cap.
+- A version check is not validation of every version it admits.
 
-## Requirement terms
+Report unresolved concerns, unacknowledged dispositions, unavailable participants, and evidence limits. Preserve baseline failures. Do not replace an accepted result with a late report or describe a late observation as resumed work.
 
-- **MUST** identifies a requirement.
-- **SHOULD** identifies a recommendation. Record the reason for an exception.
-- **MAY** identifies an allowed option.
-
-These are project conventions, not claims about ASD-STE100 vocabulary.
-
-## Examples
-
-| Avoid | Prefer |
-|---|---|
-| When everything is done, make sure the result is good. | Verify the delivered artifact against the current goal revision. |
-| Retry the action if it times out. | If an action times out, inspect its outcome before retrying. |
-| The system handles the problem. | The harness records the failed check. |
-| Serialize mutations in the critical section. | Process protected updates one at a time. |
-| The write failed, so nothing was saved. | The save outcome is unknown. |
+Keep operating instructions separate from dated evidence. Put validation results and cutover status in `implementation-status.md`, not an event diary in each guide. Do not claim final acceptance from an earlier runtime revision. Do not claim formal ASD-STE100 certification for this repository text.

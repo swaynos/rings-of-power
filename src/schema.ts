@@ -1,0 +1,58 @@
+import { createHash } from "node:crypto";
+
+/** The only supported coordination contract. There are no legacy decoders. */
+export const SCHEMA = 1 as const;
+export const RELEASE = "1.0.0";
+export const perspectives = ["nenya", "vilya", "narya"] as const;
+export type Perspective = typeof perspectives[number];
+export type Role = "ash-nazg" | "game-master" | Perspective | "owner" | "worker" | "wizard";
+export type Actor = { id: string; role: Role; sessionID?: string; parent: string; assignment?: string };
+export type Objective = { revision: number; source: string; text: string; interpretation: string; constraints: string; acceptance: string };
+export type EvidenceApplicability = { source: string; correction: string; assignment: string; rationale: string };
+export type Evidence = { id: string; revision: number; artifact: string; identity: string; method: string; result: "pass" | "fail" | "unverified"; behavior: string; limits: string; reporter: string; sequence: number; retainedFrom?: string; applicability?: EvidenceApplicability };
+export type Assignment = { id: string; actor: string; owner: string; revision: number; objective: string; boundaries: string; acceptance: string; dependencies: string[]; writes: string[]; state: "pending" | "running" | "reported" | "accepted" | "stale" | "blocked"; evidence: string[]; report?: string; changedAtSequence?: number; reworkedAtSequence?: number; dispute?: string };
+export type Review = { id: string; milestone: "plan" | "change" | "acceptance"; artifact: string; revision: number; perspective: Perspective; question: string; state: "pending" | "answered" | "missing" | "unavailable" | "stale"; due: number; notifiedAt?: number; missingReason?: string; response?: string; concern?: string };
+export type Concern = { id: string; author: string; revision: number; artifact: string; property: string; claim: string; evidence: string[]; resolution: string; reopen: string; disposition: "unresolved" | "evidence" | "change" | "tradeoff" | "superseded"; dispositionVersion: number; rationale?: string; decisionMaker?: string; acknowledged: boolean; responseDue?: number; notificationDue?: number; notifiedAt?: number; missingReason?: string; responses: Array<{ actor: string; text: string; proposal?: number }> };
+export type Envelope = { id: string; from: string; to: string; kind: string; text: string; revision: number; generation: number; state: "pending" | "sending" | "delivered" | "cancelled"; nativeID: string; contentHash: string; reference?: string; error?: string };
+/** Stable native IDs may only identify this exact immutable payload. */
+export const envelopeContentHash = (m: Pick<Envelope, "id" | "nativeID" | "from" | "to" | "kind" | "text" | "revision" | "generation" | "reference">): string => createHash("sha256").update(JSON.stringify([m.id, m.nativeID, m.from, m.to, m.kind, m.text, m.revision, m.generation, m.reference ?? null])).digest("hex");
+export type Dispatch = { id: string; actor: string; parent: string; text: string; revision: number; generation: number; state: "pending" | "starting" | "started" | "uncertain" | "failed" | "cancelled"; sessionID?: string; observedSessions?: string[]; reference?: string; error?: string };
+export type LateReport = { id: string; assignment: string; reporter: string; revision: number; generation: number; report: string; evidence: string[]; observedAt: number };
+export type Workflow = { schema: typeof SCHEMA; id: string; root: string; directory: string; state: "active" | "stopped" | "closed"; generation: number; sequence: number; objectives: Objective[]; actors: Record<string, Actor>; assignments: Record<string, Assignment>; reviews: Record<string, Review>; concerns: Record<string, Concern>; evidence: Record<string, Evidence>; messages: Record<string, Envelope>; dispatches: Record<string, Dispatch>; cancellations: Record<string, string>; humanInputs: Record<string, { text: string; state: "pending" | "conversation" | "correction" }>; humanExecution: boolean; background: Record<string, { sessionID: string; kind: string }>; acceptedArtifact?: string; lateReports?: Record<string, LateReport> };
+export function assertCurrent(value: unknown): asserts value is Workflow {
+  const w = value as Workflow;
+  if (!w || w.schema !== SCHEMA) throw new Error(`Unsupported Rings schema. Expected ${SCHEMA}. Preserve history and start a fresh workflow.`);
+  if (!w.id || !w.root || !Array.isArray(w.objectives) || !w.objectives.length || !w.actors || !w.assignments || !w.reviews || !w.concerns || !w.evidence || !w.messages || !w.dispatches || !w.background || !w.humanInputs || !w.cancellations || !["active", "stopped", "closed"].includes(w.state)) throw new Error("Invalid current Rings workflow record");
+  for (const c of Object.values(w.concerns)) {
+    if (!Number.isSafeInteger(c.dispositionVersion) || c.dispositionVersion < 0 || (c.disposition !== "unresolved" && c.dispositionVersion === 0)) throw new Error("Concern requires its disposition version; old development records are unsupported");
+    if (!Array.isArray(c.responses) || c.responses.some(r => r.proposal !== undefined && (!Number.isSafeInteger(r.proposal) || r.proposal < 0 || r.proposal > c.dispositionVersion))) throw new Error("Concern response requires a valid proposal version");
+  }
+  for (const m of Object.values(w.messages)) if (typeof m.contentHash !== "string" || !/^[a-f0-9]{64}$/.test(m.contentHash)) throw new Error("Envelope requires its immutable content hash; old development records are unsupported");
+  for (const a of Object.values(w.assignments)) if (!Number.isInteger(a.changedAtSequence) || a.changedAtSequence! <= 0) throw new Error("Assignment requires its mutation sequence; old development records are unsupported");
+  for (const a of Object.values(w.assignments)) if (a.reworkedAtSequence !== undefined && (!Number.isInteger(a.reworkedAtSequence) || a.reworkedAtSequence <= 0)) throw new Error("Assignment rework requires a valid observation barrier");
+  for (const e of Object.values(w.evidence)) if (!Number.isInteger(e.sequence) || e.sequence <= 0) throw new Error("Evidence requires its original observation sequence; old development records are unsupported");
+}
+export const revision = (w: Workflow) => w.objectives.at(-1)!.revision;
+export function invariant(w: Workflow): void {
+  assertCurrent(w);
+  for (const m of Object.values(w.messages)) if (m.contentHash !== envelopeContentHash(m)) throw new Error("Envelope content changed under a stable native ID");
+  const actors = Object.values(w.actors);
+  if (actors.filter(a => a.role === "ash-nazg").length !== 1 || w.actors.ash?.sessionID !== w.root) throw new Error("One original Ash-nazg identity is required");
+  for (const role of ["game-master", ...perspectives]) if (actors.filter(a => a.role === role).length > 1) throw new Error(`Duplicate persistent identity: ${role}`);
+  for (const actor of actors) if (Object.values(w.dispatches).filter(d => d.actor === actor.id && ["pending", "starting", "uncertain"].includes(d.state)).length > 1) throw new Error("Actor has multiple outstanding native creations");
+  const sessions = actors.flatMap(a => a.sessionID ? [a.sessionID] : []);
+  if (new Set(sessions).size !== sessions.length) throw new Error("Two actors share a session");
+  for (const a of Object.values(w.assignments)) {
+    if (!w.actors[a.actor] || !w.actors[a.owner]) throw new Error("Assignment actor is missing");
+    if (a.evidence.some(id => !w.evidence[id] || (w.evidence[id]!.retainedFrom && w.evidence[id]!.applicability?.assignment !== a.id))) throw new Error("Assignment evidence is missing or retained for another outcome");
+    if (a.state === "accepted" && (a.revision !== revision(w) || !a.evidence.length || a.evidence.some(id => !w.evidence[id] || w.evidence[id]!.revision !== revision(w) || w.evidence[id]!.result !== "pass" || w.evidence[id]!.sequence <= (a.reworkedAtSequence ?? 0)))) throw new Error("Acceptance requires current evidence");
+  }
+  for (const e of Object.values(w.evidence)) {
+    if (e.retainedFrom) {
+      const original = w.evidence[e.retainedFrom]; const applies = e.applicability;
+      if (!original || original.revision !== e.revision - 1 || !applies?.source?.trim() || !applies.correction?.trim() || !applies.rationale?.trim() || !w.assignments[applies.assignment]) throw new Error("Retained evidence requires explicit correction provenance and assignment applicability");
+      for (const field of ["artifact", "identity", "method", "result", "behavior", "limits", "reporter", "sequence"] as const) if (e[field] !== original[field]) throw new Error("Retained evidence cannot change the original observation");
+    } else if (e.applicability) throw new Error("Evidence applicability requires a retained observation link");
+  }
+  for (const c of Object.values(w.concerns)) if (c.disposition !== "unresolved" && !c.rationale) throw new Error("Concern disposition requires a rationale");
+}

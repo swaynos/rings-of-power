@@ -1,19 +1,16 @@
-# Documentation
+# Design and operating references
 
-- [Design intent](../README.md#design-intent-for-agents): what each ring protects
-  or delivers, how Wizards investigate disputes, lifetimes, and model choices.
-- [Work hierarchy](work-hierarchy.md): an offline notes example, from the user's
-  goal to two owned outcomes and their builder tasks.
-- [Wizards and disputes](wizards-and-disputes.md): human-on-the-loop tie-breaking,
-  evidence-based recommendations and revised conclusions.
-- [Operator guide](operator-guide.md): install, work, delegate, and stop.
-- [Open-ended coordination](coordination.md): owners, builders, persistent reviewers, and advisory Wizards.
-- [Differences from Build](limitations.md): retained controls, reasons, and operational gaps.
-- [Usage and evaluation scenarios](scenarios.md): runnable starter projects, acceptance checks, and real-model run records.
-- [V2 tooling decisions](tooling.md): architecture, evidence, and the next evaluation gate.
-- [Implementation status](implementation-status.md): current scope and future assessment.
-- [Dependency review](dependency-review.md): known development dependency risks.
-- [Writing guide](writing-guide.md): house style.
+Read the repository [README](../README.md) first. These guides describe the candidate contract; they do not certify a cutover.
 
-Use the operator guide for the approved current workflow and the design intent
-for the project's direction.
+- [Coordination](coordination.md): state, native admission, review windows, evidence, correction, and closure.
+- [Work hierarchy](work-hierarchy.md): current owner authority, dependency closure, scope, and native access boundaries.
+- [Wizards and disputes](wizards-and-disputes.md): direct responses, advisory dispositions, and independent investigation.
+- [Operator guide](operator-guide.md): installation limits, human correction, Stop, reconciliation, and resume.
+- [Tooling](tooling.md): typed tools and internal evidence, notification, and immutable-message records.
+- [Limitations](limitations.md): what recorded guarantees and native tests do not establish.
+- [Scenarios](scenarios.md): validation method and evaluation limits.
+- [Implementation status](implementation-status.md): observed validation evidence and remaining acceptance/cutover work.
+- [Dependency review](dependency-review.md): tested version boundaries, audit findings, and Node warning.
+- [Writing guide](writing-guide.md): precise terms for claims, observations, and unverified behavior.
+
+Only OpenCode 2.4.5 is tested. Consult the current validation record before installation, upgrades, or recovery. Do not interpret a documented command or proposed immutable installation option as final-candidate validation or approval to change live configuration.

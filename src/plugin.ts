@@ -1,367 +1,601 @@
-import { Cause, Effect, Schema, Semaphore, Stream } from "effect";
+import { Cause, DateTime, Effect, Result, Schema, Stream } from "effect";
 import { Agent, Plugin, Tool } from "@opencode/plugin/effect";
+import { SessionMessage } from "@opencode/schema/session-message";
 import { Session } from "@opencode/schema/session";
-
-export const compatibility = {
-  minimum: "2.3.0",
-  tested: "2.3.0",
-  effect: "4.1.0",
-} as const;
-
-export function isSupportedOpenCodeVersion(version: string): boolean {
-  const match = /^v?(\d+)\.(\d+)\.(\d+)(?:-([^+]+))?(?:\+.*)?$/.exec(version.trim());
-  if (match === null) return false;
-  const major = Number(match[1]);
-  const minor = Number(match[2]);
-  const patch = Number(match[3]);
-  if (major !== 2) return major > 2;
-  if (minor !== 3) return minor > 3;
-  return patch > 0 || match[4] === undefined;
-}
-
-export const primaryAgent = "ash-nazg";
-export const roleAgents = [
-  "rings-worker",
-  "rings-owner",
-  "rings-nenya",
-  "rings-vilya",
-  "rings-narya",
-  "rings-wizard",
-] as const;
-export const ringsAgents: readonly string[] = [primaryAgent, ...roleAgents];
-const agentNames: Readonly<Partial<Record<string, string>>> = {
-  "ash-nazg": "Ash nazg - coordinator",
-  "rings-worker": "Nine - worker",
-  "rings-owner": "Seven - owner",
-  "rings-nenya": "Nenya - value",
-  "rings-vilya": "Vilya - reasoning",
-  "rings-narya": "Narya - cohesion",
-  "rings-wizard": "Wizard - tie-breaker",
+import { homedir } from "node:os";
+import { isAbsolute, join } from "node:path";
+import { randomUUID } from "node:crypto";
+import { Engine, stable } from "./engine.js";
+import { Store } from "./store.js";
+import { toolInput } from "./tool-schema.js";
+import { RELEASE, SCHEMA, revision, type Dispatch, type Workflow } from "./schema.js";
+import { primaryAgent, roleAgents, roleAgent, names, descriptions, instructions } from "./roles.js";
+import { council } from "./view.js";
+import { Council } from "./rpc.js";
+import { Admissions, actorMode, admissionKey, authorizedActor, busy, confirmedAdmission, currentDispatch, definiteNativeRefusal, intersectNativePolicies, invalidateObserved, nativeEnvelopeText, nativeOutcome, noPending, observe, positiveEnvelopeReceipt, queueNativeNotice, readOnlyPermission, readOnlyTool, recoverIteration, terminalParentReceipt } from "./native-lifecycle.js";
+export { primaryAgent, roleAgents, ringsAgents } from "./roles.js";
+export const compatibility = { minimum: "2.4.5", tested: "2.4.5", effect: "4.1.0" } as const;
+export const isSupportedOpenCodeVersion = (version: string) => {
+  const match = /^v?2\.(\d+)\.(\d+)(?:\+[^ ]+)?$/.exec(version);
+  return !!match && (Number(match[1]) > 4 || Number(match[1]) === 4 && Number(match[2]) >= 5);
 };
-
-export const roleDescriptions: Readonly<Record<(typeof roleAgents)[number], string>> = {
-  "rings-worker": "Investigate, implement, and verify a fresh bounded assignment.",
-  "rings-owner": "Own a multi-task outcome; delegate bounded work, integrate, and verify.",
-  "rings-wizard": "Investigate an unresolved dispute independently and recommend a resolution.",
-  "rings-nenya": "Preserve essential value and simplicity.",
-  "rings-vilya": "Challenge reasoning, assumptions, and failure modes.",
-  "rings-narya": "Preserve cohesion and comprehensibility.",
-};
-
-export function delegationRoles(caller: string): readonly string[] {
-  if (caller === primaryAgent) return ["rings-worker", "rings-owner", "rings-wizard"];
-  if (caller === "rings-owner") return ["rings-worker"];
-  return [];
-}
-
-type CatalogProfile = { readonly id: string; readonly mode: string; readonly description?: string };
-const catalogMarker = "Rings delegation roles (native permissions and depth limits still apply):";
-
-export function enrichSubagentDescription(description: string, caller: string, profiles: readonly CatalogProfile[]): string {
-  if (description.includes(catalogMarker)) return description;
-  const lines = delegationRoles(caller).flatMap((id) => {
-    const profile = profiles.find((agent) => agent.id === id && agent.mode !== "primary");
-    if (!profile || description.split("\n").some((line) => line.startsWith(`- ${id}:`))) return [];
-    const summary = profile.description?.trim() || roleDescriptions[id as keyof typeof roleDescriptions];
-    return [`- ${id}: ${summary.replace(/\s+/g, " ").slice(0, 180)}`];
-  });
-  if (!lines.length) return description;
-  const block = `${catalogMarker}\n${lines.join("\n")}\n\n`;
-  const heading = "Available subagents:\n";
-  const index = description.indexOf(heading);
-  // Keep role IDs near the native heading: some providers retain only this
-  // portion of long subagent descriptions. Never truncate native entries here.
-  return index < 0
-    ? `${description}\n\n${heading}${block.trimEnd()}`
-    : `${description.slice(0, index + heading.length)}${block}${description.slice(index + heading.length)}`;
-}
-
-const completionInstructions = [
-  'Before claiming a requirement is met, ask: "Could this check pass while the required behavior still fails?"',
-  "If yes, inspect the missing behavior or report it as unverified. Distinguish a failed check from missing evidence.",
-  "Use relevant existing evidence for the current integrated code. Do not repeat a sufficient check merely because another agent ran it.",
-  "Treat a subagent check claim as sufficient only when it cites the exact command, pass-fail result, and exercised behavior; otherwise inspect or run the missing check.",
-  "Do not expand the user's requirements or permissions to obtain evidence. Report material verification limits plainly.",
-].join("\n");
-
-export const directInstructions = [
-  "You are Ash nazg. Complete the user's objective with full Build capabilities.",
-  "Choose direct work or delegation based on what fits the task; run independent work in parallel.",
-  "Delegate with native `subagent`: `rings-worker` for fresh bounded tasks, `rings-owner` for multi-task sub-goal outcomes, and `rings-wizard` for fresh evidence-based dispute tie-breakers (pass `sessionID` to continue an owner or request builder rework).",
-  "Prefer those Rings roles for their matching assignments; their configured models apply automatically. Native `general` has no role model and inherits your model unless configured otherwise; retain it for appropriate or explicitly requested work. Do not set a model override merely to select a Rings role.",
-  "Consult persistent Elven reviewers with `tools.rings.review` (`nenya` for essential value, `vilya` for reasoning and assumptions, `narya` for cohesion) selectively when tradeoffs or assumptions warrant scrutiny.",
-  "Pass clear plain-text objectives, constraints, and relevant context in each prompt; Wizards start fresh without prior plans or debate.",
-  "Wait for background subagents before claiming their results, verify integrated behavior proportionally, and report unfinished work plainly.",
-  "Compare the available evidence with the user's goal, including when you work without subagents.",
-  completionInstructions,
-].join("\n");
-
-const roleInstructions: Record<(typeof roleAgents)[number], string> = {
-  "rings-worker": "Complete the assignment. Discover files, adapt your approach within the objective, run relevant checks, and report changed files, evidence, and any blockers.\nReport each check command, its pass-fail result, what each check exercised, and any required behavior that remains unverified.\n" + completionInstructions,
-  "rings-owner": "Own the sub-goal outcome end-to-end. Investigate, build, delegate bounded tasks to `rings-worker` via `subagent` (pass `sessionID` for rework), integrate, and verify that the combined result holds.\nCompare worker evidence with the assigned outcome. Inspect missing required behavior or request a focused check.\n" + completionInstructions,
-  "rings-nenya": "You are Nenya: protect essential value, simplicity, and core qualities over clutter. Cite concrete evidence, consequences, and a practical resolution.",
-  "rings-vilya": "You are Vilya: test the reasoning, hidden assumptions, and failure modes against the objective. Cite concrete evidence, counterexamples, and a practical resolution.",
-  "rings-narya": "You are Narya: protect project cohesion, clear boundaries, and comprehensibility. Cite concrete evidence, consequences, and a practical resolution.",
-  "rings-wizard": "Investigate the concrete dispute independently against ground truth in the codebase. Recommend the side backed by evidence and state what new evidence would change it.",
-};
-
-export const asToolError = <A, R>(effect: Effect.Effect<A, unknown, R>) => effect.pipe(
-  Effect.catchCause((cause) => {
-    if (Cause.hasInterrupts(cause)) return Effect.interrupt;
-    const error = Cause.squash(cause);
-    if (Cause.hasDies(cause) && !(error instanceof Tool.Error)
-      && !(error instanceof Error && !("_tag" in error))) return Effect.die(error);
-    return Effect.fail(error instanceof Tool.Error ? error : new Tool.Error({ message: String(error) }));
-  }),
-);
-
-const Perspectives = Schema.Literals(["nenya", "vilya", "narya"]);
-const NonEmptyText = Schema.String.check(Schema.isPattern(/\S/));
-
-export const buildPlugin = () => Plugin.define({
+export const asToolError = <A, R>(effect: Effect.Effect<A, unknown, R>) => effect.pipe(Effect.catchCause(cause => {
+  if (Cause.hasInterrupts(cause)) return Effect.interrupt;
+  const error = Cause.squash(cause);
+  if (Cause.hasDies(cause) && !(error instanceof Error) && !(error instanceof Tool.Error)) return Effect.die(error);
+  return Effect.fail(error instanceof Tool.Error ? error : new Tool.Error({ message: String(error) }));
+}));
+const text = Schema.String.check(Schema.isPattern(/\S/));
+const strings = Schema.Array(Schema.String);
+const artifactKey = text.annotate({ description: "Exact artifact revision key or content hash. Reuse this same string in acceptance review artifact, integrated evidence identity, and final accept artifact. This is not a participant identity." });
+type NativeContext = Tool.Context;
+export const buildPlugin = (options: { statePath?: string; reviewWindow?: number } = {}) => Plugin.define({
   id: "rings-of-power",
-  effect: (ctx) => Effect.gen(function*() {
-    if (!isSupportedOpenCodeVersion(ctx.app.version)) throw new Error(`OpenCode >=${compatibility.minimum} is required`);
-    if (ctx.app.version !== compatibility.tested) yield* Effect.logWarning("Untested OpenCode contract", {
-      runtime: ctx.app.version, tested: compatibility.tested,
-    });
-
-    const scope = yield* Effect.scope;
-    const reviewerGates = new Map<string, Semaphore.Semaphore>();
-
-    const listSessions = () => Effect.gen(function*() {
-      const sessions: Session.Info[] = [];
-      let cursor: Session.ListCursor | undefined;
-      do {
-        const page = yield* ctx.session.list(cursor ? { cursor } : { directory: ctx.location.directory, limit: 100 });
-        sessions.push(...page.data);
-        cursor = page.cursor.next;
-      } while (cursor);
-      return sessions;
-    });
-
-    const setStopped = (sessionID: Session.ID, stopped: boolean) => Effect.gen(function*() {
-      const session = yield* ctx.session.get({ sessionID });
-      yield* ctx.session.update({ sessionID, metadata: { ...session.metadata, ringsControl: { stopped } } });
-    });
-
-    const isStopped = (session: Session.Info) =>
-      (session.metadata?.ringsControl as { stopped?: boolean } | undefined)?.stopped === true;
-
-    const isManaged = (session: Session.Info) =>
-      ringsAgents.includes(session.agent ?? "") || !!session.metadata?.ringsControl;
-
-    const inWorkflow = (session: Session.Info) => Effect.gen(function*() {
-      let current = session;
-      const visited = new Set<string>();
-      while (!visited.has(current.id)) {
-        visited.add(current.id);
-        if (isManaged(current)) return true;
-        if (!current.parentID) return false;
-        current = yield* ctx.session.get({ sessionID: current.parentID });
-      }
-      return false;
-    });
-
-    const stopTree = (sessionID: Session.ID): Effect.Effect<void, unknown> => Effect.gen(function*() {
-      yield* setStopped(sessionID, true);
-      const sessions = yield* listSessions();
-      const visited = new Set<string>([sessionID]);
-      const descend = (owner: Session.ID): Effect.Effect<void, unknown> => Effect.gen(function*() {
-        for (const child of sessions.filter((s) => s.parentID === owner)) {
-          if (visited.has(child.id)) continue;
-          visited.add(child.id);
-          yield* setStopped(child.id, true);
-          yield* ctx.session.interrupt({ sessionID: child.id, resume: false });
-          yield* descend(child.id);
-        }
-      });
-      yield* descend(sessionID);
-    });
-
-    yield* ctx.agent.transform((editor) => {
-      editor.update(primaryAgent, (agent) => {
-        agent.name = Agent.Name.make(agentNames[primaryAgent]!);
-        agent.hidden = false;
-      });
-      for (const id of new Set([...roleAgents, ...editor.list().map((agent) => agent.id)])) {
-        if (!id.startsWith("rings-")) continue;
-        editor.update(id, (agent) => {
-          const name = agentNames[id];
-          if (name) agent.name = Agent.Name.make(name);
-          if (!agent.description?.trim() && id in roleDescriptions) {
-            agent.description = roleDescriptions[id as keyof typeof roleDescriptions];
-          }
-          agent.hidden = true;
-          agent.mode = "subagent";
-        });
-      }
-    });
-
-    for (const hook of ["context", "compaction", "generate"] as const) {
-      yield* ctx.session.hook(hook, (event) => Effect.gen(function*() {
-        const tool = event.tools.subagent;
-        if (!tool || !delegationRoles(event.agent).length) return;
-        const profiles = yield* ctx.agent.list({ location: ctx.location });
-        tool.description = enrichSubagentDescription(tool.description, event.agent, profiles.data);
+  effect: ctx => Effect.gen(function* () {
+    if (!isSupportedOpenCodeVersion(ctx.app.version)) throw new Error(`Rings ${RELEASE} requires OpenCode ${compatibility.minimum} or a later stable V2 release`);
+    const path = options.statePath ?? (typeof ctx.options.statePath === "string" ? ctx.options.statePath : join(homedir(), ".local", "share", "rings-of-power", stable(ctx.location.project.canonical), "council.sqlite"));
+    const opened = yield* Effect.try({ try: () => { if (!isAbsolute(path)) throw new Error("statePath must be absolute"); return new Store(path); }, catch: error => error }).pipe(Effect.result);
+    if (Result.isFailure(opened)) {
+      const problem = `Rings store unavailable: ${String(opened.failure)}. History is preserved. Configure a fresh supported statePath; no migration or in-memory recovery is performed. Rings execution is disabled.`;
+      const ringsSession = (agent: string | undefined, metadata: Record<string, unknown> | undefined) => agent === primaryAgent || roleAgents.some(id => id === agent) || !!(metadata?.rings || metadata?.ringsControl);
+      yield* ctx.session.hook("context", event => Effect.gen(function* () {
+        const session = yield* ctx.session.get({ sessionID: Session.ID.make(event.sessionID) });
+        if (ringsSession(event.agent, session.metadata)) throw new Error(problem);
       }).pipe(Effect.orDie));
+      yield* ctx.tool.hook("execute.before", event => asToolError(Effect.gen(function* () {
+        const session = yield* ctx.session.get({ sessionID: event.sessionID });
+        if (ringsSession(event.agent, session.metadata)) throw new Error(problem);
+      })));
+      yield* ctx.permission.hook("evaluate", event => Effect.gen(function* () {
+        const session = yield* ctx.session.get({ sessionID: event.sessionID });
+        if (ringsSession(event.agent ?? session.agent, session.metadata)) { event.effect = "deny"; event.message = problem; }
+      }).pipe(Effect.orDie));
+      yield* ctx.command.transform(editor => {
+        editor.add({ name: "rings-doctor", description: "Report why Rings is disabled without a model call.", execute: ({ sessionID }) => ctx.session.synthetic({ sessionID, text: `## Rings Doctor: DISABLED\n${problem}`, resume: false }).pipe(Effect.asVoid, Effect.orDie) });
+        for (const name of ["rings-stop", "rings-resume", "rings-correct", "rings-reconcile", "rings-council"]) editor.add({ name, description: "Rings is disabled until its store is repaired.", execute: () => Effect.die(new Error(problem)) });
+      });
+      return;
     }
-
-    yield* ctx.session.hook("prompt", (event) => Effect.gen(function*() {
-      if (yield* inWorkflow(yield* ctx.session.get({ sessionID: event.sessionID }))) yield* setStopped(event.sessionID, false);
-    }).pipe(Effect.orDie));
-
-    yield* ctx.session.hook("context", (event) => Effect.gen(function*() {
-      if (isStopped(yield* ctx.session.get({ sessionID: Session.ID.make(event.sessionID) }))) return yield* Effect.interrupt;
-      if (event.agent === primaryAgent) event.system.push({ type: "text", text: directInstructions });
-      const roleInstruction = roleInstructions[event.agent as (typeof roleAgents)[number]];
-      if (roleInstruction) event.system.push({ type: "text", text: roleInstruction });
-    }).pipe(Effect.orDie));
-
-    yield* ctx.event.subscribe({ types: ["session.execution.interrupted"] }).pipe(
-      Stream.runForEach((event) => Effect.gen(function*() {
-        const session = yield* ctx.session.get({ sessionID: event.data.sessionID });
-        if (isManaged(session) && !isStopped(session)) yield* stopTree(event.data.sessionID);
-      }).pipe(
-        Effect.catchCause((cause) => Effect.logWarning("Stop propagation failed", { cause: String(cause) })),
-      )),
-      Effect.forkIn(scope),
-    );
-
-    yield* ctx.tool.transform((editor) => {
-      editor.namespace({ name: "rings", description: "Persistent Elven advisory reviews." });
-      editor.add({
-        name: "review",
-        description: "Ask Nenya, Vilya, or Narya for advisory review, reusing that perspective's session for this controller.",
-        input: Schema.Struct({
-          prompt: NonEmptyText,
-          perspective: Schema.optionalKey(Perspectives),
-        }),
-        options: { namespace: "rings", codemode: true, pinned: true },
-        execute: ({ prompt, perspective = "nenya" }, context) => {
-          const key = `${context.sessionID}/${perspective}`;
-          let gate = reviewerGates.get(key);
-          if (!gate) reviewerGates.set(key, gate = Semaphore.makeUnsafe(1));
-          return asToolError(Effect.gen(function*() {
-            const owner = yield* ctx.session.get({ sessionID: context.sessionID });
-            if (isStopped(owner)) return yield* Effect.interrupt;
-            const agent = Agent.ID.make(`rings-${perspective}`);
-            yield* ctx.permission.assert({
-              sessionID: context.sessionID,
-              agent: context.agent,
-              action: "subagent",
-              resources: [agent],
-              save: [agent],
-              source: { type: "tool", messageID: context.messageID, id: context.id },
+    const store = yield* Effect.acquireRelease(Effect.succeed(opened.success), store => Effect.sync(() => store.close()));
+    const engine = new Engine(store, Date.now, options.reviewWindow);
+    const admissions = new Admissions(store);
+    const nativeInFlight = new Set<string>();
+    const deliveryInFlight = new Set<string>();
+    const scheduler = { lastSuccessfulTick: 0, lastError: "", failures: 0 };
+    const scope = yield* Effect.scope;
+    const sync = <A>(f: () => A) => Effect.try({ try: f, catch: error => error });
+    const current = (sessionID: string) => sync(() => { const w = store.forSession(sessionID); if (!w || w.directory !== ctx.location.directory) throw new Error("No current-schema workflow. Start a fresh Ash-nazg workflow with rings.start. Legacy history is read-only."); return w; });
+    const change = (id: string, operation: string, fn: (w: Workflow) => void) => sync(() => store.change(id, operation, w => { if (!w) throw new Error("Workflow missing"); fn(w); return w; }));
+    const markNotified = (id: string, operation: string, reference: string) => engine.markNotified(id, operation, reference);
+    const repairNotifications = (id: string) => {
+      const w = store.get(id)!;
+      if (w.state !== "active") return;
+      for (const d of Object.values(w.dispatches)) if (d.state === "started" && d.generation === w.generation && d.revision === revision(w) && d.reference && !store.hasOperation(id, `notified:${d.id}`)) markNotified(id, `notified:${d.id}`, d.reference);
+      for (const m of Object.values(w.messages)) if (m.state === "delivered" && m.generation === w.generation && m.revision === revision(w) && ["review", "disposition"].includes(m.kind) && m.reference && !store.hasOperation(id, `notified:${m.id}`)) markNotified(id, `notified:${m.id}`, m.reference);
+    };
+    const op = (c: NativeContext, suffix = "") => `${c.messageID}:${c.id}${suffix}`;
+    const metadata = (w: Workflow, actor: string) => ({ schema: SCHEMA, workflow: w.id, root: w.root, actor });
+    const cancelling = new Set<string>();
+    const cancel = (id: string) => Effect.gen(function* () {
+      if (cancelling.has(id)) return;
+      cancelling.add(id);
+      try {
+      const w = store.get(id)!;
+      for (const [sid, status] of Object.entries(w.cancellations)) {
+        if (status === "confirmed") continue;
+        yield* ctx.session.interrupt({ sessionID: Session.ID.make(sid), resume: false }).pipe(
+          Effect.timeout("5 seconds"),
+          Effect.andThen(Effect.gen(function* () {
+            const native = yield* ctx.session.get({ sessionID: Session.ID.make(sid) });
+            yield* change(id, `cancel-confirm:${sid}:${randomUUID()}`, s => {
+              if (s.generation !== w.generation || revision(s) !== revision(w) || s.cancellations[sid] !== status) return;
+              const crossing = Object.values(s.background).some(b => b.sessionID === sid && b.kind === "delivery-admission")
+                || Object.values(s.dispatches).some(d => !!s.background[admissionKey(d.id)] && (d.sessionID === sid || d.observedSessions?.includes(sid)));
+              s.cancellations[sid] = crossing || busy(native, DateTime.toEpochMillis) ? "unconfirmed: native admission or execution remains in flight" : "confirmed";
+              if (s.cancellations[sid] === "confirmed") delete s.background[`execution:${sid}`];
             });
-            const profile = yield* ctx.agent.get({ agentID: agent });
-            const existing = (yield* listSessions()).find((s) => s.parentID === owner.id && s.agent === agent);
-            const session = existing ?? (yield* ctx.session.create({
-              title: `${perspective}: ${prompt.slice(0, 80)}`,
-              parentID: owner.id,
-              agent,
-              location: ctx.location,
-              ...(profile.data.model ? {} : { model: owner.model }),
-              ...(owner.permissions?.length ? { permissions: owner.permissions } : {}),
-            }));
-            yield* setStopped(session.id, false);
-            yield* context.progress({ sessionID: session.id, owner: owner.id });
-            yield* ctx.session.prompt({ sessionID: session.id, text: prompt });
-            return { content: JSON.stringify({ sessionID: session.id, agent, status: "running" }) };
-          }).pipe(gate.withPermit));
-        },
-      });
+          })),
+          Effect.catchCause(cause => {
+            if (Cause.hasInterrupts(cause)) return Effect.interrupt;
+            return change(id, `cancel-error:${sid}:${randomUUID()}`, s => {
+              if (s.generation === w.generation && revision(s) === revision(w) && s.cancellations[sid] === status) s.cancellations[sid] = `unconfirmed: ${String(Cause.squash(cause))}`;
+            });
+          }),
+        );
+      }
+      } finally { cancelling.delete(id); }
     });
-
-    yield* ctx.command.transform((editor) => {
-      editor.add({
-        name: "rings-stop",
-        description: "Stop this workflow and its descendants, including when this controller is idle.",
-        execute: ({ sessionID }) => stopTree(sessionID).pipe(
-          Effect.andThen(ctx.session.interrupt({ sessionID, resume: false })),
-          Effect.asVoid,
-          Effect.orDie,
-        ),
-      });
-      editor.add({
-        name: "rings-doctor",
-        description: "Run a zero-model-call health check of plugin version, profiles, tools, and commands.",
-        execute: ({ sessionID }) => Effect.gen(function*() {
-          const [session, agentsResult, tools, commandsResult] = yield* Effect.all([
-            ctx.session.get({ sessionID }),
-            ctx.agent.list({ location: ctx.location }),
-            ctx.tool.list(),
-            ctx.command.list({ location: ctx.location }),
-          ]);
-          const formatModel = (m?: { readonly providerID: string; readonly id: string; readonly variant?: string }) =>
-            m ? `\`${m.providerID}/${m.id}${m.variant ? `#${m.variant}` : ""}\`` : "inherit";
-          const byId = new Map(agentsResult.data.map((a) => [a.id as string, a]));
-          const issues: string[] = [];
-
-          const versionSupported = isSupportedOpenCodeVersion(ctx.app.version);
-          if (!versionSupported) issues.push(`OpenCode ${ctx.app.version} is below minimum ${compatibility.minimum}`);
-          const versionNote = !versionSupported
-            ? `unsupported (requires >=${compatibility.minimum})`
-            : ctx.app.version === compatibility.tested
-              ? "supported, tested"
-              : `supported; tested against ${compatibility.tested}`;
-
-          const hasSubagent = tools.some((t) => t.id === "subagent");
-          const hasReview = tools.some((t) =>
-            t.id === "rings_review" || t.id === "rings.review" || (t.name === "review" && t.options?.namespace === "rings"));
-          if (!hasSubagent) issues.push("native `subagent` tool not registered");
-          if (!hasReview) issues.push("`tools.rings.review` not registered");
-
-          const commandNames = new Set(commandsResult.data.map((c) => c.name));
-          const hasDoctor = commandNames.has("rings-doctor");
-          const hasStop = commandNames.has("rings-stop");
-          if (!hasDoctor) issues.push("`/rings-doctor` command not registered");
-          if (!hasStop) issues.push("`/rings-stop` command not registered");
-
-          let presentCount = 0;
-          const profileLines = ringsAgents.map((id) => {
-            const agent = byId.get(id);
-            if (!agent) {
-              issues.push(`missing profile \`${id}\``);
-              return `- \`${id}\`: **missing** (merge \`examples/opencode.jsonc\`)`;
+    const drain = (id: string) => admissions.run(id, owned => Effect.gen(function* () {
+        const initial = store.get(id)!;
+        for (const m of Object.values(initial.messages)) {
+          if (!["pending", "sending"].includes(m.state)) continue;
+          const latest = store.get(id)!; const live = latest.messages[m.id]!;
+          if (!owned() || !noPending(latest) || live.state === "cancelled" || latest.state === "stopped" || live.generation !== latest.generation || live.revision !== revision(latest)) continue;
+          if (latest.state === "closed" && live.kind !== "acceptance") continue;
+          const target = latest.actors[m.to]?.sessionID; if (!target) continue;
+          const assignment = latest.actors[m.to]?.assignment;
+          if (latest.cancellations[target] || assignment && latest.assignments[assignment]?.state === "stale") continue;
+          // The intent and a second synchronous predicate precede native I/O. The
+          // native inbox is not part of this transaction: reconcile after return.
+          store.change(id, `sending:${m.id}:${randomUUID()}`, w => { if (!w) throw new Error("Workflow missing"); w.messages[m.id]!.state = "sending"; w.background[admissionKey(m.id)] = { sessionID: target, kind: "delivery-admission" }; return w; });
+          const envelope = nativeEnvelopeText(m);
+          const fence = store.get(id)!;
+          if (!owned() || !noPending(fence) || fence.messages[m.id]!.state !== "sending" || fence.generation !== m.generation || revision(fence) !== m.revision || fence.cancellations[target]) {
+            store.change(id, `delivery-withdraw:${m.id}:${randomUUID()}`, w => { delete w!.background[admissionKey(m.id)]; return w!; }); continue;
+          }
+          let admitted = false;
+          deliveryInFlight.add(m.id);
+          yield* ctx.session.synthetic({ sessionID: Session.ID.make(target), id: SessionMessage.ID.make(live.nativeID), text: envelope, metadata: { ringsMessage: m.id, sender: m.from, workflow: id }, delivery: "queue", resume: true }).pipe(
+            Effect.tap(() => Effect.sync(() => { admitted = true; })),
+            Effect.onExit(exit => Effect.sync(() => {
+              store.change(id, `delivery-outcome:${m.id}:${randomUUID()}`, w => {
+                if (!w) throw new Error("Workflow missing");
+                delete w.background[admissionKey(m.id)];
+                deliveryInFlight.delete(m.id);
+                const invalid = !noPending(w) || w.state === "stopped" || w.generation !== m.generation || revision(w) !== m.revision || w.messages[m.id]!.state === "cancelled" || !!w.cancellations[target] || !owned();
+                if (invalid) { w.cancellations[target] = `pending:${randomUUID()}`; w.messages[m.id]!.state = "cancelled"; }
+                else if (admitted) w.messages[m.id]!.state = "delivered";
+                else w.messages[m.id]!.error = String(exit);
+                return w;
+              });
+            })),
+            Effect.catchCause(cause => Cause.hasInterrupts(cause) ? Effect.interrupt : Effect.void),
+          );
+          const delivered = store.get(id)!.messages[m.id]!;
+          if (admitted && delivered.state === "delivered" && ["review", "disposition"].includes(m.kind) && m.reference) yield* sync(() => markNotified(id, `notified:${m.id}`, m.reference!));
+          yield* cancel(id);
+        }
+    }));
+    const dispatch = (workflowID: string, d: Dispatch, context: NativeContext) => asToolError(Effect.gen(function* () {
+      let w = store.get(workflowID)!;
+      if (w.state !== "active" || d.generation !== w.generation || d.revision !== revision(w) || Object.values(w.humanInputs).some(i => i.state === "pending")) return;
+      const actor = w.actors[d.actor]!; const parent = w.actors[d.parent]!;
+      if (parent.sessionID !== context.sessionID) throw new Error("Dispatch must execute in the registered parent session");
+      const profile = yield* ctx.agent.get({ agentID: Agent.ID.make(roleAgent(actor.role)) });
+      if (!profile.data.model) throw new Error(`Explicit model required for ${roleAgent(actor.role)}; model inheritance is not supported`);
+      const native = (yield* ctx.tool.list()).find(t => t.id === "subagent");
+      if (!native || typeof native.execute !== "function") throw new Error("Native subagent executor is unavailable or unsupported");
+      let claimed = false;
+      yield* admissions.run(w.id, owned => Effect.sync(() => {
+        store.change(w.id, `dispatch-claim:${d.id}:${randomUUID()}`, state => {
+          if (!state) throw new Error("Workflow missing");
+          const live = state.dispatches[d.id]!;
+          if (!owned() || state.state !== "active" || !noPending(state) || !authorizedActor(state, d.actor) || live.generation !== state.generation || live.revision !== revision(state) || live.state !== "pending") return state;
+          const boundActor = state.actors[d.actor]!;
+          if (boundActor.sessionID || Object.values(state.dispatches).some(other => other.id !== d.id && other.actor === d.actor && ["starting", "uncertain"].includes(other.state))) return state;
+          if (Object.values(state.cancellations).some(status => status !== "confirmed")) return state;
+          live.state = "starting"; state.background[admissionKey(d.id)] = { sessionID: context.sessionID, kind: `native-admission:${context.messageID}` }; claimed = true;
+          return state;
+        });
+      }));
+      if (!claimed) return;
+      const marker = `[Rings dispatch ${d.id}; actor ${d.actor}; objective ${d.revision}]`;
+      if (!currentDispatch(store.get(workflowID)!, store.get(workflowID)!.dispatches[d.id]!)) {
+        yield* change(workflowID, `native-withdraw:${d.id}:${randomUUID()}`, state => { delete state.background[admissionKey(d.id)]; });
+        nativeInFlight.delete(d.id);
+        return;
+      }
+      let admitted = false;
+      nativeInFlight.add(d.id);
+      yield* native.execute({ agent: roleAgent(actor.role), description: `${names[roleAgent(actor.role)]}: ${d.actor}`, prompt: marker + "\n" + d.text }, {
+        ...context,
+        progress: update => Effect.gen(function* () {
+          if (typeof update.sessionID === "string") {
+            const sid = Session.ID.make(update.sessionID);
+            const allowed = observe(store, workflowID, d.id, sid);
+            if (!allowed) {
+              yield* cancel(workflowID);
+              return yield* Effect.fail(new Tool.Error({ message: "Dispatch cancelled before prompt admission" }));
             }
-            presentCount++;
-            const isPrimary = id === primaryAgent;
-            const visibility = agent.hidden ? "hidden" : "visible";
-            if (isPrimary && agent.hidden) issues.push("`ash-nazg` is hidden");
-            if (!isPrimary && (!agent.hidden || agent.mode !== "subagent")) {
-              issues.push(`\`${id}\` should be hidden subagent (got ${agent.mode}, ${visibility})`);
+            const child = yield* ctx.session.get({ sessionID: sid });
+            // Do not mutate native policy. The permission hook intersects native
+            // policy layers at evaluation, preserving their ordered exceptions.
+            yield* ctx.session.update({ sessionID: sid, metadata: { ...child.metadata, rings: metadata(store.get(workflowID)!, d.actor) } });
+            if (!currentDispatch(store.get(workflowID)!, store.get(workflowID)!.dispatches[d.id]!)) {
+              invalidateObserved(store, workflowID, d.id); yield* cancel(workflowID);
+              return yield* Effect.fail(new Tool.Error({ message: "Dispatch fenced during progress" }));
             }
-            if (!agent.description?.trim() && !isPrimary) issues.push(`missing description for \`${id}\``);
-            return `- \`${id}\` (${agent.name}): ${agent.mode}, ${visibility}, model ${formatModel(agent.model)}`;
-          });
-
-          const status = issues.length === 0 ? "OK" : `ISSUES (${issues.length})`;
-          const lines = [
-            `## Rings Doctor: ${status}`,
-            "",
-            `- **Plugin:** \`rings-of-power\` 0.1.0`,
-            `- **OpenCode:** ${ctx.app.version} (${versionNote})`,
-            `- **Session:** \`${session.agent ?? "unknown"}\`, model ${formatModel(session.model)}`,
-            `- **Agent default model:** ${formatModel(byId.get(session.agent ?? "")?.model)} (a selected session model takes precedence)`,
-            `- **Catalog additions:** ${delegationRoles(session.agent ?? "").map((id) => `\`${id}\``).join(", ") || "none for this agent"}`,
-            "- **Catalog scope:** configuration check only; provider-request delivery is verified by integration tests. Native permissions and depth checks still apply.",
-            `- **Tools:** \`subagent\` ${hasSubagent ? "ok" : "missing"}, \`tools.rings.review\` ${hasReview ? "ok" : "missing"}`,
-            `- **Commands:** \`/rings-doctor\` ${hasDoctor ? "ok" : "missing"}, \`/rings-stop\` ${hasStop ? "ok" : "missing"}`,
-            ...(issues.length > 0 ? [`- **Issues:** ${issues.join("; ")}`] : []),
-            "",
-            `### Profiles (${presentCount}/${ringsAgents.length})`,
-            ...profileLines,
-          ];
-          yield* ctx.session.synthetic({
-            sessionID,
-            resume: false,
-            text: lines.join("\n"),
-          });
-        }).pipe(Effect.asVoid, Effect.orDie),
-      });
+          }
+          yield* context.progress(update);
+        }).pipe(Effect.orDie),
+      }).pipe(Effect.tap(result => sync(() => {
+        const output = result.output as { sessionID?: unknown } | undefined;
+        const returnedIDs = [result.metadata?.sessionID, output?.sessionID];
+        for (const sid of returnedIDs) if (typeof sid === "string" && !store.get(workflowID)!.dispatches[d.id]!.observedSessions?.includes(sid)) {
+          if (!observe(store, workflowID, d.id, sid)) throw new Error("Unexpected or fenced native session discovered in dispatch return");
+        }
+        admitted = true;
+        const latest = store.get(workflowID)!;
+        const live = latest.dispatches[d.id]!;
+        const terminalExecution = live.error?.startsWith("Native execution failed after admission:") || live.error?.startsWith("Native actor became idle without rings.result");
+        const knownAdmission = terminalExecution && latest.state === "active" && noPending(latest) && live.generation === latest.generation && live.revision === revision(latest) && live.state === "starting" && !!live.sessionID && !latest.cancellations[live.sessionID];
+        if ((nativeInFlight.has(d.id) && confirmedAdmission(latest, live, context.sessionID)) || knownAdmission) {
+          const settled = engine.transitionDispatch(workflowID, d.id, "started", live.error);
+          if (settled.dispatches[d.id]!.state === "started" && d.reference) markNotified(workflowID, `notified:${d.id}`, d.reference);
+        } else {
+          engine.transitionDispatch(workflowID, d.id, "uncertain", "Native admission crossed a lifecycle or human-classification fence");
+          invalidateObserved(store, workflowID, d.id);
+        }
+      })), Effect.catchCause(cause => Effect.gen(function* () {
+        const latest = store.get(workflowID)!;
+        const live = latest.dispatches[d.id]!;
+        const definite = !(live.observedSessions?.length || live.sessionID) && definiteNativeRefusal(Cause.squash(cause));
+        yield* sync(() => engine.transitionDispatch(workflowID, d.id, definite ? "failed" : "uncertain", String(Cause.squash(cause))));
+        if (!currentDispatch(latest, live)) invalidateObserved(store, workflowID, d.id);
+        if (Cause.hasInterrupts(cause)) return yield* Effect.interrupt;
+        return yield* Effect.fail(Cause.squash(cause));
+      })), Effect.onExit(() => Effect.gen(function* () {
+        const latest = store.get(workflowID)!; const live = latest.dispatches[d.id]!;
+        if (!admitted || latest.state !== "active" || live.generation !== latest.generation || live.revision !== revision(latest) || !noPending(latest)) invalidateObserved(store, workflowID, d.id);
+        yield* change(workflowID, `native-settled:${d.id}:${randomUUID()}`, state => { delete state.background[admissionKey(d.id)]; });
+        nativeInFlight.delete(d.id);
+        yield* cancel(workflowID);
+      })), Effect.ensuring(Effect.sync(() => { nativeInFlight.delete(d.id); })));
+      w = store.get(workflowID)!;
+      yield* drain(w.id);
+    }));
+    const dispatchPending = (id: string, c: NativeContext) => Effect.gen(function* () {
+      const w = store.get(id)!;
+      const pending = Object.values(w.dispatches).filter(d => d.state === "pending" && w.actors[d.parent]?.sessionID === c.sessionID);
+      for (const d of pending) yield* dispatch(id, d, c).pipe(Effect.catch(error => Effect.logWarning("Rings dispatch failed", { workflow: id, dispatch: d.id, error: String(error) })));
     });
+    const publicState = (s: Workflow) => ({ workflow: s.id, state: s.state, revision: revision(s), objective: s.objectives.at(-1), actors: s.actors, assignments: s.assignments, reviews: s.reviews, concerns: s.concerns, evidence: s.evidence, pendingHuman: s.humanInputs, dispatches: Object.values(s.dispatches).map(d => ({ id: d.id, actor: d.actor, state: d.state, sessionID: d.sessionID, observedSessions: d.observedSessions, generation: d.generation, revision: d.revision, reference: d.reference, error: d.error })), messages: Object.values(s.messages).map(m => ({ id: m.id, nativeID: m.nativeID, to: m.to, kind: m.kind, state: m.state, generation: m.generation, revision: m.revision, reference: m.reference, error: m.error })), cancellations: s.cancellations, background: s.background });
+    const after = (w: Workflow, c: NativeContext) => Effect.gen(function* () {
+      yield* dispatchPending(w.id, c); yield* drain(w.id); const s = store.get(w.id)!;
+      return { content: JSON.stringify({ workflow: s.id, state: s.state, revision: revision(s), actors: Object.values(s.actors).map(a => ({ id: a.id, role: a.role, sessionID: a.sessionID })), assignments: Object.values(s.assignments).map(a => ({ id: a.id, actor: a.actor, state: a.state })), reviews: Object.values(s.reviews).map(r => ({ id: r.id, perspective: r.perspective, milestone: r.milestone, artifact: r.artifact, state: r.state })), concerns: Object.values(s.concerns).map(c => ({ id: c.id, disposition: c.disposition })), evidence: Object.values(s.evidence).map(e => ({ id: e.id, identity: e.identity, result: e.result })), failures: Object.values(s.dispatches).filter(d => d.state === "failed" || d.state === "uncertain").map(d => ({ id: d.id, error: d.error })) }) };
+    });
+    yield* ctx.agent.transform(editor => {
+      editor.update(primaryAgent, a => { a.name = Agent.Name.make("Ash-nazg"); a.hidden = false; a.mode = "primary"; a.description = descriptions[primaryAgent]!; });
+      for (const id of roleAgents) editor.update(id, a => { a.name = Agent.Name.make(names[id]!); a.hidden = true; a.mode = "subagent"; a.description = descriptions[id]!; });
+    });
+    yield* ctx.permission.hook("evaluate", event => Effect.gen(function* () {
+      const w = store.forSession(event.sessionID);
+      if (!w || w.directory !== ctx.location.directory) return;
+      if (event.sessionID === w.root) {
+        if (w.state === "stopped" && !readOnlyPermission(event.action)) event.effect = "deny";
+        return;
+      }
+      const policies: Array<Array<{ action: string; resource: string; effect: "allow" | "ask" | "deny" }>> = [];
+      let actor: Workflow["actors"][string] | undefined = engine.actor(w, event.sessionID);
+      const child = yield* ctx.session.get({ sessionID: event.sessionID });
+      if (!child.agent) throw new Error("Managed native session has no explicit agent policy");
+      const profile = yield* ctx.agent.get({ agentID: child.agent });
+      policies.push([...profile.data.permissions]);
+      while (actor) {
+        if (!actor.sessionID) throw new Error("Managed native permission ancestry is incomplete");
+        const session = yield* ctx.session.get({ sessionID: Session.ID.make(actor.sessionID) });
+        // Role profiles remain local: a read-only coordinator may delegate an
+        // editing worker. Explicit session policy is a live delegation cap.
+        // Unmatched cap rules are neutral, not an invented approval request.
+        if (session.permissions?.length) policies.push([{ action: "*", resource: "*", effect: "allow" }, ...session.permissions]);
+        actor = w.actors[actor.parent];
+      }
+      event.effect = intersectNativePolicies(event.effect, event.action, event.resources, policies);
+      const latest = store.get(w.id)!;
+      const mode = actorMode(latest, engine.actor(latest, event.sessionID).id);
+      if (latest.state !== "active" || !noPending(latest) || mode === "fenced" || mode === "readonly" && !readOnlyPermission(event.action)) event.effect = "deny";
+    }).pipe(Effect.orDie));
+    yield* ctx.session.hook("context", event => Effect.gen(function* () {
+      const nativeSession = yield* ctx.session.get({ sessionID: Session.ID.make(event.sessionID) });
+      if (nativeSession.metadata?.ringsControl) {
+        for (const name of Object.keys(event.tools)) if (!["read", "grep", "glob"].includes(name)) delete event.tools[name];
+        event.system.push({ type: "text", text: "This is an unsupported legacy Rings session. It is historical and read-only. Do not resume orchestration. Start a fresh Ash-nazg session for new work." });
+        return;
+      }
+      const found = store.forSession(event.sessionID);
+      const w = found?.directory === ctx.location.directory ? found : undefined;
+      if (w) {
+        // Discovered duplicate/unbound children are managed cancellation
+        // obligations, never an unregistered escape from the model-step fence.
+        if (!Object.values(w.actors).some(a => a.sessionID === event.sessionID)) return yield* Effect.interrupt;
+        const actor = engine.actor(w, event.sessionID);
+        // A stopped root can answer status questions. Its tools still cannot dispatch.
+        if (w.state !== "active" && actor.role !== "ash-nazg" || w.state === "stopped" && !w.humanExecution) return yield* Effect.interrupt;
+        if (actor.role !== "ash-nazg") {
+          if (actorMode(w, actor.id) === "fenced") return yield* Effect.interrupt;
+          let ancestor: typeof actor | undefined = actor;
+          while (ancestor) {
+            const assignment = ancestor.assignment && w.assignments[ancestor.assignment];
+            if (ancestor.sessionID && w.cancellations[ancestor.sessionID] || assignment && (assignment.state === "stale" || assignment.revision !== revision(w))) return yield* Effect.interrupt;
+            ancestor = w.actors[ancestor.parent];
+          }
+          // Classification is owned by original Ash. Pause managed participants
+          // at every native context preparation, not only at their tool calls.
+          if (!noPending(w)) return yield* Effect.interrupt;
+        }
+        if (w.state === "stopped" || actorMode(w, actor.id) === "readonly") {
+          for (const name of Object.keys(event.tools)) if (!readOnlyTool(name)) delete event.tools[name];
+          event.system.push({ type: "text", text: "This turn is read-only. Do not invoke execute, shell, edit, MCP or other side-effecting tools. Use the direct native rings_control tool for status, classification (original Ash only), or an attributed clarification message. Rework/resume must restore authority before changing artifacts." });
+        }
+        event.system.push({ type: "text", text: `Current Rings workflow: ${w.id}. Your actor ID: ${actor.id}. Objective revision: ${revision(w)}. Lifecycle: ${w.state}. Pending original human input: ${JSON.stringify(w.humanInputs)}. Assignment: ${actor.assignment ?? "none"}.\nCurrent objective: ${JSON.stringify(w.objectives.at(-1))}. Use rings.status only when you need records that are not in your assignment or latest message.` });
+      }
+      const instruction = instructions[event.agent];
+      if (instruction) event.system.push({ type: "text", text: instruction });
+    }).pipe(Effect.orDie));
+    yield* ctx.tool.hook("execute.before", event => asToolError(Effect.gen(function* () {
+      const session = yield* ctx.session.get({ sessionID: event.sessionID });
+      if (session.metadata?.ringsControl && !["read", "grep", "glob"].includes(event.tool)) return yield* Effect.fail(new Tool.Error({ message: "Legacy Rings history is read-only. Start a fresh Ash-nazg session." }));
+      if (event.tool === "subagent" && store.forSession(event.sessionID)) return yield* Effect.fail(new Tool.Error({ message: "Use typed Rings assignment tools in this workflow. They invoke the native executor with the same permission and depth checks." }));
+      const w = store.forSession(event.sessionID);
+      if (w && w.directory === ctx.location.directory) {
+        const actor = engine.actor(w, event.sessionID);
+        const mode = actorMode(w, actor.id);
+        if ((w.state === "stopped" && actor.role === "ash-nazg" || mode === "readonly") && !readOnlyTool(event.tool)) throw new Error("This actor is read-only; execute, shell, edit and unknown/MCP tools require explicit resume or rework");
+        if (mode === "fenced" && actor.role !== "ash-nazg") throw new Error("Actor has uncertain or cancelled native authority; human reconciliation is required");
+        if (actor.role !== "ash-nazg" && (w.state !== "active" || !!w.cancellations[event.sessionID] || !noPending(w) || actor.assignment && (w.assignments[actor.assignment]?.state === "stale" || w.assignments[actor.assignment]?.revision !== revision(w)))) throw new Error("Managed actor is fenced by workflow lifecycle or pending human classification");
+      }
+    })));
+    yield* ctx.tool.transform(editor => {
+      editor.namespace({ name: "rings", description: "Current-schema council coordination. Identity is derived from the calling session." });
+      editor.add({ name: "control", description: "Direct read-only Rings control: status; original-Ash human classification; or an attributed clarification message. Never runs arbitrary code.", input: toolInput(Schema.Struct({ action: Schema.Literals(["status", "classify", "message"]), source: Schema.optionalKey(text), effect: Schema.optionalKey(Schema.Literals(["conversation", "correction"])), affected: Schema.optionalKey(strings), to: Schema.optionalKey(text), text: Schema.optionalKey(text) })), options: { namespace: "rings", codemode: false, permission: "read" }, execute: (i, c) => asToolError(Effect.gen(function* () {
+        const w = yield* current(c.sessionID);
+        if (i.action === "status") return { content: JSON.stringify(publicState(w)) };
+        let next: Workflow;
+        if (i.action === "classify") {
+          if (!i.source || !i.effect) throw new Error("Classification requires source and effect");
+          next = yield* sync(() => engine.classifyHuman(w.id, c.sessionID, op(c), i.source!, i.effect!, [...i.affected ?? []]));
+          yield* cancel(w.id);
+        } else {
+          if (!i.to || !i.text) throw new Error("Message requires to and text");
+          next = yield* sync(() => engine.message(w.id, c.sessionID, op(c), i.to!, i.text!));
+        }
+        if (next.state === "stopped") return { content: JSON.stringify(publicState(next)) };
+        return yield* after(next, c);
+      })) });
+      editor.add({ name: "start", description: "Start one council for the current human objective. Only Ash-nazg can call this tool.", input: toolInput(Schema.Struct({ interpretation: text, constraints: Schema.String, acceptance: text })), options: { namespace: "rings", codemode: true, pinned: true }, execute: (input, c) => asToolError(Effect.gen(function* () {
+        if (c.agent !== primaryAgent) throw new Error("Only the human-facing Ash-nazg can start a workflow");
+        const root = yield* ctx.session.get({ sessionID: c.sessionID });
+        if (root.metadata?.ringsControl) throw new Error("Legacy Rings session. Preserve its history and start a fresh Ash-nazg session.");
+        const messages = yield* ctx.session.context({ sessionID: c.sessionID });
+        const source = [...messages].reverse().find(m => m.type === "user");
+        if (!source) throw new Error("A source human objective is required");
+        const sourceText = source.text;
+        const w = yield* sync(() => engine.start(c.sessionID, root.location.directory, { source: source.id, text: sourceText, ...input }, op(c)));
+        yield* ctx.session.update({ sessionID: c.sessionID, metadata: { ...root.metadata, rings: metadata(w, "ash") } });
+        return yield* after(w, c);
+      })) });
+      editor.add({ name: "human_input", description: "Classify pending original human input. Corrections preserve its source text and invalidate affected assignments. Use affected=[*] when impact is not bounded.", input: toolInput(Schema.Struct({ source: text, effect: Schema.Literals(["conversation", "correction"]), affected: strings })), options: { namespace: "rings", codemode: true, pinned: true }, execute: (i, c) => asToolError(Effect.gen(function* () {
+        const w = yield* current(c.sessionID);
+        const next = yield* sync(() => engine.classifyHuman(w.id, c.sessionID, op(c), i.source, i.effect, [...i.affected]));
+        yield* cancel(w.id); return yield* after(next, c);
+      })) });
+      editor.add({ name: "status", description: "Read current workflow records. This does not resume or dispatch work.", input: toolInput(Schema.Struct({})), options: { namespace: "rings", codemode: true, pinned: true }, execute: (_, c) => asToolError(Effect.gen(function* () { const w = yield* current(c.sessionID); return { content: JSON.stringify(publicState(w)) }; })) });
+      editor.add({ name: "continue", description: "Run safe pending native dispatches owned by this registered parent after explicit human resume. Never retries uncertain starts.", input: toolInput(Schema.Struct({})), options: { namespace: "rings", codemode: true, pinned: true }, execute: (_, c) => asToolError(Effect.gen(function* () {
+        const w = yield* current(c.sessionID);
+        if (w.state !== "active" || !noPending(w)) throw new Error("Continuation requires active workflow and classified human input");
+        engine.actor(w, c.sessionID);
+        if (!Object.values(w.dispatches).some(d => d.state === "pending" && w.actors[d.parent]?.sessionID === c.sessionID)) return { content: "No safe pending dispatch belongs to this parent. Unknown native starts require human reconciliation." };
+        return yield* after(w, c);
+      })) });
+      editor.add({ name: "plan", description: "Create all Three review opportunities for a plan, material change, or integrated acceptance.", input: toolInput(Schema.Struct({ milestone: Schema.Literals(["plan", "change", "acceptance"]), artifact: artifactKey, question: text })), options: { namespace: "rings", codemode: true, pinned: true }, execute: (i, c) => asToolError(Effect.gen(function* () { const w = yield* current(c.sessionID); return yield* after(yield* sync(() => engine.plan(w.id, c.sessionID, op(c), i.milestone, i.artifact, i.question)), c); })) });
+      editor.add({ name: "message", description: "Send an attributed message. Most participants address gm; the Game Master can address all actors.", input: toolInput(Schema.Struct({ to: text, text })), options: { namespace: "rings", codemode: true, pinned: true }, execute: (i, c) => asToolError(Effect.gen(function* () { const w = yield* current(c.sessionID); return yield* after(yield* sync(() => engine.message(w.id, c.sessionID, op(c), i.to, i.text)), c); })) });
+      editor.add({ name: "assign", description: "Assign a bounded worker, owned outcome, or concrete Wizard investigation. Native permission and depth checks apply.", input: toolInput(Schema.Struct({ role: Schema.Literals(["owner", "worker", "wizard"]), objective: text, boundaries: text, acceptance: text, dependencies: strings, writes: strings, dispute: Schema.optionalKey(text) })), options: { namespace: "rings", codemode: true, pinned: true }, execute: (i, c) => asToolError(Effect.gen(function* () { const w = yield* current(c.sessionID); return yield* after(yield* sync(() => engine.assign(w.id, c.sessionID, op(c), { ...i, dependencies: [...i.dependencies], writes: [...i.writes] })), c); })) });
+      editor.add({ name: "evidence", description: "Record an observed check. This is evidence reported by an actor, not independent acceptance.", input: toolInput(Schema.Struct({ artifact: text.annotate({ description: "Source path or description of the checked artifact." }), identity: artifactKey, method: text, result: Schema.Literals(["pass", "fail", "unverified"]), behavior: text, limits: Schema.String })), options: { namespace: "rings", codemode: true, pinned: true }, execute: (i, c) => asToolError(Effect.gen(function* () { const w = yield* current(c.sessionID); const next = yield* sync(() => engine.evidence(w.id, c.sessionID, op(c), i)); return { content: JSON.stringify({ evidenceID: `evidence-${stable(op(c))}`, workflow: next.id }) }; })) });
+      editor.add({ name: "result", description: "Report an assigned outcome with current passing evidence IDs for acceptance. Preserve baseline failure IDs in report text, not in the acceptance evidence selection. This does not accept the outcome.", input: toolInput(Schema.Struct({ assignment: text, report: text, evidence: strings })), options: { namespace: "rings", codemode: true, pinned: true }, execute: (i, c) => asToolError(Effect.gen(function* () { const w = yield* current(c.sessionID); return yield* after(yield* sync(() => engine.result(w.id, c.sessionID, op(c), i.assignment, i.report, [...i.evidence])), c); })) });
+      editor.add({ name: "accept_assignment", description: "Accept an owned reported assignment only after native reporter/descendant quiescence and passing current evidence.", input: toolInput(Schema.Struct({ assignment: text })), options: { namespace: "rings", codemode: true, pinned: true }, execute: (i, c) => asToolError(Effect.gen(function* () {
+        const w = yield* current(c.sessionID); const task = w.assignments[i.assignment];
+        if (!task) throw new Error("Assignment missing");
+        const ownedActors = new Set([task.actor]);
+        for (let size = -1; size !== ownedActors.size;) { size = ownedActors.size; for (const a of Object.values(w.actors)) if (ownedActors.has(a.parent)) ownedActors.add(a.id); }
+        const dispatches = Object.values(w.dispatches).filter(d => ownedActors.has(d.actor));
+        if (dispatches.some(d => ["pending", "starting", "uncertain"].includes(d.state))) throw new Error("Reporter native admission remains pending or uncertain; reconcile it before releasing writes");
+        const sessions = new Set([...Object.values(w.actors).filter(a => ownedActors.has(a.id)).flatMap(a => a.sessionID ? [a.sessionID] : []), ...dispatches.flatMap(d => [...(d.observedSessions ?? []), ...(d.sessionID ? [d.sessionID] : [])])]);
+        if ([...sessions].some(sid => w.cancellations[sid] && w.cancellations[sid] !== "confirmed")) throw new Error("Reporter or discovered child cancellation remains unconfirmed");
+        if (!sessions.size || Object.values(w.background).some(b => sessions.has(b.sessionID))) throw new Error("Reporter/owned background remains active or unconfirmed; yield and retry after native idle");
+        for (const sid of sessions) {
+          const native = yield* ctx.session.get({ sessionID: Session.ID.make(sid) });
+          if (busy(native, DateTime.toEpochMillis)) throw new Error("Reporter or owned descendant is still natively busy; yield and retry after idle");
+        }
+        if (store.get(w.id)!.sequence !== w.sequence) throw new Error("Workflow changed during reporter quiescence inspection; retry");
+        return yield* after(engine.acceptAssignment(w.id, c.sessionID, op(c), i.assignment), c);
+      })) });
+      editor.add({ name: "rework", description: "Request repair in the same current assignment and actor session.", input: toolInput(Schema.Struct({ assignment: text, text })), options: { namespace: "rings", codemode: true, pinned: true }, execute: (i, c) => asToolError(Effect.gen(function* () { const w = yield* current(c.sessionID); return yield* after(yield* sync(() => engine.rework(w.id, c.sessionID, op(c), i.assignment, i.text)), c); })) });
+      const concern = Schema.Struct({ property: text, claim: text, evidence: strings, resolution: text, reopen: text });
+      editor.add({ name: "review_result", description: "Answer your review opportunity. A concern, supported endorsement, or scoped no-concern response is valid.", input: toolInput(Schema.Struct({ review: text, response: text, concern: Schema.optionalKey(concern) })), options: { namespace: "rings", codemode: true, pinned: true }, execute: (i, c) => asToolError(Effect.gen(function* () { const w = yield* current(c.sessionID); return yield* after(yield* sync(() => engine.reviewResult(w.id, c.sessionID, op(c), i.review, i.response, i.concern ? { ...i.concern, evidence: [...i.concern.evidence] } : undefined)), c); })) });
+      editor.add({ name: "concern_response", description: "Respond to a concern. A disposed proposal requires its exact current proposal version.", input: toolInput(Schema.Struct({ concern: text, text, reopen: Schema.Boolean, proposal: Schema.optionalKey(Schema.Number) })), options: { namespace: "rings", codemode: true, pinned: true }, execute: (i, c) => asToolError(Effect.gen(function* () { const w = yield* current(c.sessionID); return yield* after(yield* sync(() => engine.respond(w.id, c.sessionID, op(c), i.concern, i.text, i.reopen, i.proposal)), c); })) });
+      editor.add({ name: "disposition", description: "Record a reasoned concern disposition and notify its author. This does not grant new permissions.", input: toolInput(Schema.Struct({ concern: text, disposition: Schema.Literals(["evidence", "change", "tradeoff", "superseded"]), rationale: text })), options: { namespace: "rings", codemode: true, pinned: true }, execute: (i, c) => asToolError(Effect.gen(function* () { const w = yield* current(c.sessionID); return yield* after(yield* sync(() => engine.dispose(w.id, c.sessionID, op(c), i.concern, i.disposition, i.rationale)), c); })) });
+      editor.add({ name: "accept", description: "Accept the integrated artifact after current evidence, outcome acceptance, and all Three review opportunities.", input: toolInput(Schema.Struct({ artifact: artifactKey, evidence: strings, summary: text })), options: { namespace: "rings", codemode: true, pinned: true }, execute: (i, c) => asToolError(Effect.gen(function* () { const initial = yield* current(c.sessionID);
+        // Drain before taking the acceptance admission lock. Never hold it across
+        // the subsequent native-model wake performed by after().
+        yield* drain(initial.id);
+        let accepted: Workflow | undefined;
+        yield* admissions.run(initial.id, owned => Effect.gen(function* () {
+        const w = store.get(initial.id)!; const sequence = w.sequence;
+        if (Object.keys(w.background).length) throw new Error("Native admission or background work remains unconfirmed");
+        for (const actor of Object.values(w.actors)) {
+          if (!actor.sessionID || actor.sessionID === c.sessionID || actor.sessionID === w.root) continue;
+          const state = yield* ctx.session.get({ sessionID: Session.ID.make(actor.sessionID) });
+          if (busy(state, DateTime.toEpochMillis)) throw new Error(`Actor ${actor.id} still has native work in progress`);
+        }
+        // No await between the fence/CAS check and the acceptance transaction.
+        if (!owned() || store.get(w.id)!.sequence !== sequence) throw new Error("Workflow changed during native quiescence inspection; retry after reconciliation");
+        accepted = engine.accept(w.id, c.sessionID, op(c), i.artifact, [...i.evidence], i.summary);
+        }));
+        if (!accepted) throw new Error("Workflow admission is busy; retry acceptance");
+        return yield* after(accepted, c); })) });
+    });
+    yield* ctx.rpc.register(Council, {
+      council: input => Effect.gen(function* () {
+        const { sessionID } = input as { sessionID: string };
+        return { text: council(yield* current(sessionID)) };
+      }).pipe(Effect.orDie),
+    });
+    yield* ctx.command.transform(editor => {
+      editor.add({ name: "rings-council", description: "Show the current council without a model call.", execute: ({ sessionID }) => asToolError(Effect.gen(function* () { const w = yield* current(sessionID); const session = yield* ctx.session.get({ sessionID }); yield* ctx.session.update({ sessionID, metadata: { ...session.metadata, ringsCouncil: council(w) } }); })).pipe(Effect.asVoid, Effect.orDie) });
+      editor.add({ name: "rings-stop", description: "Stop this workflow and all managed descendants, including while Ash-nazg is idle.", execute: ({ sessionID }) => Effect.gen(function* () { const w = yield* current(sessionID); yield* sync(() => engine.stop(w.id, `human-stop:${randomUUID()}`)); yield* cancel(w.id); }).pipe(Effect.asVoid, Effect.orDie) });
+      editor.add({ name: "rings-resume", description: "Human authorization to resume a stopped workflow after reconciliation.", execute: ({ sessionID }) => Effect.gen(function* () {
+        const w = yield* current(sessionID); if (sessionID !== w.root) throw new Error("Resume belongs to the original human-facing session");
+        const source = randomUUID();
+        const resumed = yield* sync(() => engine.resume(w.id, source));
+        if (!resumed.actors.gm?.sessionID) yield* change(w.id, `resume-parent-notice:${source}`, state => {
+          queueNativeNotice(state, "ash", "parent-continuation", "Human authorized Rings resume. Invoke rings.continue in this original Ash session to admit the pending Game Master through the native permission/depth executor. Uncertain starts must never be replayed.", `resume-parent:${source}`);
+        });
+        yield* drain(w.id);
+      }).pipe(Effect.asVoid, Effect.orDie) });
+      editor.add({ name: "rings-reconcile", description: 'Human-only reconciliation after Stop. JSON {dispatch,session,action:"attach"|"terminate"} or {message,action:"delivery"}. Abandoned admissions need a completed originating parent receipt; deliveries need exact native ID/payload receipt. Unknown remains blocked.', execute: ({ sessionID, prompt }) => Effect.gen(function* () {
+        const w = yield* current(sessionID);
+        if (sessionID !== w.root || w.state !== "stopped") throw new Error("Stop first. Reconciliation belongs to the original human in a stopped workflow");
+        const input: unknown = JSON.parse(prompt.text);
+        if (!input || typeof input !== "object") throw new Error("Expected reconciliation JSON");
+        const { dispatch: dispatchID, session: sid, action, message: messageID } = input as Record<string, unknown>;
+        if (action === "delivery") {
+          if (typeof messageID !== "string") throw new Error("Delivery reconciliation requires message");
+          const m = w.messages[messageID]; const target = m && w.actors[m.to]?.sessionID;
+          if (!m || !target || !["sending", "cancelled", "delivered"].includes(m.state)) throw new Error("No reconcilable native delivery");
+          if (deliveryInFlight.has(m.id) || store.leased(w.id, Date.now())) throw new Error("Delivery admission is still in flight");
+          const history = yield* ctx.session.context({ sessionID: Session.ID.make(target) });
+          if (!positiveEnvelopeReceipt(history, m)) throw new Error("No positive exact native message ID and payload receipt. Absence is not proof; delivery remains blocked.");
+          const snapshot = store.get(w.id)!;
+          yield* change(w.id, `human-delivery-receipt:${randomUUID()}`, s => {
+            if (s.sequence !== snapshot.sequence || s.state !== "stopped" || deliveryInFlight.has(m.id) || store.leased(w.id, Date.now())) throw new Error("Workflow/admission changed during receipt inspection");
+            s.messages[m.id]!.state = "delivered";
+            s.messages[m.id]!.error = "Human verified native receipt after lifecycle fence; never resend or resume this delivery";
+            delete s.background[admissionKey(m.id)];
+            s.cancellations[target] = `pending:${randomUUID()}`;
+          });
+          yield* cancel(w.id);
+          if (store.get(w.id)!.cancellations[target] !== "confirmed") throw new Error("Receipt is settled, but native cancellation/idle remains unconfirmed; retry after quiescence");
+          return;
+        }
+        if (typeof dispatchID !== "string" || typeof sid !== "string" || !["attach", "terminate"].includes(String(action))) throw new Error("Provide dispatch, session, and attach or terminate");
+        const d = w.dispatches[dispatchID]; if (!d || !["uncertain", "failed", "starting", "cancelled"].includes(d.state)) throw new Error("Dispatch does not require reconciliation");
+        if (nativeInFlight.has(d.id) || store.leased(w.id, Date.now())) throw new Error("Native admission is still in flight");
+        const native = yield* ctx.session.get({ sessionID: Session.ID.make(sid) });
+        if (native.parentID !== w.actors[d.parent]?.sessionID || native.agent !== roleAgent(w.actors[d.actor]!.role) || native.location.directory !== w.directory) throw new Error("Native lineage, agent, or location does not match dispatch");
+        const history = yield* ctx.session.context({ sessionID: native.id });
+        const marker = `[Rings dispatch ${d.id}; actor ${d.actor}; objective ${d.revision}]`;
+        const hasMarker = history.some(m => m.type === "user" && m.text.includes(marker));
+        if (!hasMarker && !(d.observedSessions ?? []).includes(sid)) throw new Error("No matching native dispatch marker or durable creation observation");
+        if (action === "attach" && !hasMarker) throw new Error("Attach requires the admitted native dispatch marker");
+        // Even an unverifiable previous host must not hide a newly discovered,
+        // positively associated child. Quarantine it before further awaits.
+        observe(store, w.id, d.id, sid);
+        const abandoned = w.background[admissionKey(d.id)];
+        if (abandoned) {
+          const parentID = w.actors[d.parent]?.sessionID;
+          if (!parentID || !hasMarker) throw new Error("Abandoned native admission lacks positive admitted-child proof");
+          const parent = yield* ctx.session.get({ sessionID: Session.ID.make(parentID) });
+          const parentHistory = yield* ctx.session.context({ sessionID: Session.ID.make(parentID) });
+          const origin = abandoned.kind.startsWith("native-admission:") ? abandoned.kind.slice("native-admission:".length) : undefined;
+          if (busy(parent, DateTime.toEpochMillis) || !terminalParentReceipt(parentHistory, sid, marker, origin)) throw new Error("Previous host outcome is unverifiable: require an idle parent and positive completed originating tool receipt; never infer no inflight intent from absence");
+          const snapshot = store.get(w.id)!;
+          yield* change(w.id, `human-admission-receipt:${randomUUID()}`, s => {
+            if (s.sequence !== snapshot.sequence || s.state !== "stopped" || nativeInFlight.has(d.id) || store.leased(w.id, Date.now())) throw new Error("Admission changed during parent receipt inspection");
+            delete s.background[admissionKey(d.id)];
+            for (const child of new Set([sid, ...(s.dispatches[d.id]!.observedSessions ?? [])])) s.cancellations[child] = `pending:${randomUUID()}`;
+          });
+        }
+        // Discovery is durable above; interrupt second, confirm idle last.
+        yield* change(w.id, `human-reconcile-intent:${randomUUID()}`, s => { s.cancellations[sid] = `pending:${randomUUID()}`; });
+        yield* cancel(w.id);
+        const idle = yield* ctx.session.get({ sessionID: native.id });
+        const latest = store.get(w.id)!;
+        if (busy(idle, DateTime.toEpochMillis) || latest.cancellations[sid] !== "confirmed") throw new Error("Native termination or quiescence remains unconfirmed");
+        if ((latest.dispatches[d.id]!.observedSessions ?? []).some(other => other !== sid && latest.cancellations[other] !== "confirmed")) throw new Error("Additional discovered native sessions remain unconfirmed");
+        yield* change(w.id, `human-reconciled:${randomUUID()}`, s => {
+          if (s.sequence !== latest.sequence || s.state === "closed") throw new Error("Workflow changed during reconciliation");
+          const live = s.dispatches[d.id]!;
+          if (action === "attach") {
+            const actor = s.actors[d.actor]!;
+            if (actor.sessionID && actor.sessionID !== sid) throw new Error("Cannot replace a persistent actor identity");
+            if (d.revision !== revision(s)) throw new Error("Cannot attach a superseded objective; terminate it instead");
+            actor.sessionID = sid; live.sessionID = sid; live.state = "started";
+          } else live.state = "cancelled";
+          delete s.background[admissionKey(d.id)];
+          live.error = `Explicit human ${action}; verified native lineage and quiescence. Never replay this dispatch.`;
+        });
+      }).pipe(Effect.asVoid, Effect.orDie) });
+      editor.add({ name: "rings-correct", description: "Apply a material human correction. Text is the original source; all current work is conservatively affected.", execute: ({ sessionID, prompt }) => Effect.gen(function* () { const w = yield* current(sessionID); if (sessionID !== w.root) throw new Error("Corrections belong to the original human-facing session"); yield* sync(() => engine.correct(w.id, `human-correct:${randomUUID()}`, `command:${sessionID}`, prompt.text)); yield* cancel(w.id); yield* drain(w.id); }).pipe(Effect.asVoid, Effect.orDie) });
+      editor.add({ name: "rings-doctor", description: "Check the current contract, explicit role models, pending dispatch, and lifecycle without model calls.", execute: ({ sessionID }) => Effect.gen(function* () {
+        const issues: string[] = []; const agents = (yield* ctx.agent.list({ location: ctx.location })).data;
+        if (ctx.app.version !== compatibility.tested) issues.push(`OpenCode ${ctx.app.version} is untested. Native permission/admission semantics were verified only on ${compatibility.tested}.`);
+        const native = (yield* ctx.tool.list()).find(t => t.id === "subagent");
+        if (!native || typeof native.execute !== "function") issues.push("Native subagent executor shape is unavailable/unsupported");
+        for (const id of roleAgents) if (!agents.find(a => a.id === id)?.model) issues.push(`Explicit model missing: ${id}`);
+        const w = store.forSession(sessionID); const session = yield* ctx.session.get({ sessionID });
+        if (session.metadata?.ringsControl) issues.push("Legacy session is read-only. Start fresh.");
+        if (w && Object.keys(w.background).length) issues.push("Background work remains active or unconfirmed");
+        if (w) for (const [sid, state] of Object.entries(w.cancellations)) if (state !== "confirmed") issues.push(`Cancellation ${sid}: ${state}`);
+        if (scheduler.lastError) issues.push(`Scheduler: ${scheduler.lastError}`);
+        if (w) for (const d of Object.values(w.dispatches)) if (["uncertain", "failed", "pending"].includes(d.state)) issues.push(`${d.id}: ${d.state} ${d.error ?? ""}`);
+        yield* ctx.session.synthetic({ sessionID, text: `## Rings Doctor: ${issues.length ? "ISSUES" : "OK"}\nRelease: ${RELEASE}\nSchema: ${SCHEMA} (current only)\nOpenCode: ${ctx.app.version}\nStore: ${path}\nWorkflow: ${w?.id ?? "not started"}\nScheduler last successful tick: ${scheduler.lastSuccessfulTick || "not yet"}; failures: ${scheduler.failures}\n${issues.map(i => "- " + i).join("\n")}\nConfiguration checks do not prove model judgment or runtime depth.`, resume: false });
+      }).pipe(Effect.asVoid, Effect.orDie) });
+    });
+    // Watch durable admissions, not prompt hooks: preparation is not an exactly-once boundary.
+    yield* ctx.event.subscribe({ types: ["session.inbox.enqueued", "session.execution.started", "session.execution.interrupted", "session.execution.succeeded", "session.execution.failed", "session.shell.started", "session.shell.ended"] }).pipe(Stream.runForEach(event => Effect.gen(function* () {
+      const sessionID = event.data.sessionID; const w = store.forSession(sessionID); if (!w || w.directory !== ctx.location.directory) return;
+      if (event.type === "session.shell.started" || event.type === "session.shell.ended") {
+        yield* change(w.id, `background:${event.id}`, state => {
+          if (event.type === "session.shell.started") state.background[event.data.shell.id] = { sessionID, kind: "shell" };
+          else delete state.background[event.data.shell.id];
+        }); return;
+      }
+      if (event.type === "session.execution.started") {
+        yield* change(w.id, `execution-start:${event.id}`, state => {
+          if (sessionID !== state.root && sessionID !== state.actors.gm?.sessionID) state.background[`execution:${sessionID}`] = { sessionID, kind: `native-execution:${event.id}` };
+          if (!(sessionID === state.root && state.humanExecution) && (state.cancellations[sessionID] || state.state !== "active" && sessionID !== state.root)) state.cancellations[sessionID] = `pending:${randomUUID()}`;
+        });
+        return;
+      }
+      if (event.type === "session.execution.interrupted") {
+        yield* change(w.id, `execution-ended:${event.id}`, state => { delete state.background[`execution:${sessionID}`]; if (sessionID === state.root) state.humanExecution = false; });
+        if (event.data.reason === "user" && w.state === "active" && !w.cancellations[sessionID]) { yield* sync(() => engine.stop(w.id, `native-stop:${event.id}`)); yield* cancel(w.id); }
+        return;
+      }
+      if (event.type === "session.execution.succeeded" || event.type === "session.execution.failed") {
+        yield* change(w.id, `execution-ended:${event.id}`, state => { delete state.background[`execution:${sessionID}`]; if (sessionID === w.root && state.humanExecution) state.humanExecution = false; });
+        yield* sync(() => nativeOutcome(store, w.id, sessionID, event.id, event.type === "session.execution.failed" ? "failed" : "succeeded", event.type === "session.execution.failed" ? JSON.stringify({ type: event.data.error.type, message: event.data.error.message }).slice(0, 4000) : ""));
+        yield* drain(w.id);
+        return;
+      }
+      const item = event.data.item;
+      if (sessionID !== w.root || item.type !== "user") return;
+      yield* sync(() => engine.humanInput(w.id, event.data.inboxID, item.payload.text));
+      yield* drain(w.id);
+    }).pipe(Effect.catchCause(cause => Effect.logWarning("Rings event handling failed", { error: String(cause) })))), Effect.forkIn(scope));
+    // Recover uncertain native starts conservatively. Never replay a dispatch with an unknown outcome.
+    for (const id of store.ids()) {
+      yield* recoverIteration(Effect.gen(function* () {
+        const w = yield* sync(() => store.get(id)!);
+        if (w.directory !== ctx.location.directory) return;
+        for (const d of Object.values(w.dispatches)) {
+          if (d.state === "starting") yield* sync(() => engine.transitionDispatch(w.id, d.id, "uncertain", "Plugin reloaded during native dispatch. Inspect its registered session before replacing the assignment."));
+          if (store.get(w.id)!.dispatches[d.id]!.state === "uncertain") invalidateObserved(store, w.id, d.id);
+        }
+        repairNotifications(w.id);
+        yield* cancel(w.id); yield* drain(w.id);
+      }), error => Effect.sync(() => { scheduler.lastError = `${id}: ${error}`; scheduler.failures++; }));
+    }
+    yield* Effect.gen(function* () {
+      for (;;) {
+        yield* Effect.sleep(`${Math.min(5, 1 + scheduler.failures)} seconds`);
+        yield* recoverIteration(Effect.gen(function* () {
+          const workflows = yield* sync(() => store.ids());
+          let successful = true;
+          for (const id of workflows) yield* recoverIteration(Effect.gen(function* () {
+            const w = yield* sync(() => store.get(id)!);
+            if (w.directory !== ctx.location.directory) return;
+            repairNotifications(w.id);
+            if (w.state === "active" && (Object.values(w.reviews).some(r => r.state === "pending" && r.due <= Date.now()) || Object.values(w.concerns).some(c => !c.acknowledged && (c.notificationDue !== undefined && c.notificationDue <= Date.now() || c.responseDue !== undefined && c.responseDue <= Date.now())))) yield* sync(() => engine.expire(w.id));
+            // Closed workflows may still have a durable cancellation obligation.
+            for (const [key, activity] of Object.entries(w.background)) if (activity.kind.startsWith("native-execution:")) {
+              const snapshot = store.get(w.id)!;
+              const native = yield* ctx.session.get({ sessionID: Session.ID.make(activity.sessionID) });
+              if (!busy(native, DateTime.toEpochMillis)) yield* change(w.id, `idle-reconcile:${key}:${randomUUID()}`, state => { if (state.sequence === snapshot.sequence && state.background[key]?.kind === activity.kind) delete state.background[key]; });
+            }
+            if (w.state === "active" && noPending(w)) for (const task of Object.values(store.get(w.id)!.assignments)) {
+              if (task.state !== "running") continue;
+              const snapshot = store.get(w.id)!; const actor = snapshot.actors[task.actor]!;
+              if (!actor.sessionID || Object.values(snapshot.dispatches).some(d => d.actor === actor.id && snapshot.background[admissionKey(d.id)])) continue;
+              const native = yield* ctx.session.get({ sessionID: Session.ID.make(actor.sessionID) });
+              if (native.time.idle && !busy(native, DateTime.toEpochMillis) && store.get(w.id)!.sequence === snapshot.sequence) nativeOutcome(store, w.id, actor.sessionID, `idle-check:${actor.id}:${snapshot.generation}:${task.changedAtSequence}`, "succeeded");
+            }
+            yield* cancel(w.id); yield* drain(w.id);
+          }).pipe(Effect.timeout("10 seconds")), error => Effect.sync(() => { successful = false; scheduler.lastError = `${id}: ${error}`; scheduler.failures++; }));
+          if (successful) { scheduler.lastSuccessfulTick = Date.now(); scheduler.lastError = ""; scheduler.failures = 0; }
+        }), error => Effect.sync(() => { scheduler.lastError = error; scheduler.failures++; }));
+      }
+    }).pipe(Effect.forkIn(scope));
   }).pipe(Effect.orDie),
 });
-
 export default buildPlugin();

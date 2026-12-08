@@ -1,92 +1,59 @@
 # Operator guide
 
-This is a development plugin, not an accepted release.
+## Installation and inspection
 
-## Install
+Use OpenCode **2.4.5** for the tested native contract. Later V2 versions are not proven by the broad version check. Native permission-policy imports and hook behavior need revalidation on an upgrade.
 
-Use Node.js 24 or later and OpenCode `>=2.3.0` (tested against the `2.3.0` SDK).
+Merge configuration; do not replace unrelated settings, permissions, models, or plugin entries. The server and terminal plugin lists must select the intended package. Verify available model IDs. Preserve the selected Ash Sol max, owner Terra high, and Wizard Sol max settings rather than copying conflicting sample values over them.
 
-```sh
-npm ci --ignore-scripts
-npm run build
-```
+The owner-to-worker tree needs `experimental.subagent_depth: 3`. Raising a configured value of two to three increases the native depth allowance for every agent in that configuration. It does not remove native permission checks.
 
-Merge [the example](../examples/opencode.jsonc) into your project or global
-OpenCode configuration, replacing the plugin path while keeping your existing
-permissions and default agent. Select **Ash nazg - coordinator** (`ash-nazg`); OpenCode
-reloads configuration automatically (or run `/reload`).
+A checkout path is suitable for development. Rebuilding at the same ESM path and reloading configuration does not prove new module bytes were loaded. A possible release-validation procedure is to pack verified bytes into a unique immutable installed directory outside the checkout, record its content SHA, and select that path only after explicit cutover approval. The final installation and cutover procedure remains pending. Do not restart a healthy service merely to reload configuration.
 
-## Choose role models
+Use a fresh Ash-nazg session and `/rings-doctor`. Use `/rings-council` or the TUI council view to inspect recorded progress without inference. An available tool or healthy diagnostic does not prove useful model judgment or native task completion.
 
-Set `agents.<agent-id>.model` in `opencode.jsonc` (`provider/model` or
-`provider/model#variant`). See [the model override example](../examples/coordination.jsonc).
+## Corrections and evidence
 
-| Display name | Agent identifier |
-|---|---|
-| Ash nazg - coordinator | `ash-nazg` |
-| Nine - worker | `rings-worker` |
-| Seven - owner | `rings-owner` |
-| Nenya - value | `rings-nenya` |
-| Vilya - reasoning | `rings-vilya` |
-| Narya - cohesion | `rings-narya` |
-| Wizard - tie-breaker | `rings-wizard` |
+Ordinary human input waits for original Ash-nazg to classify it. Until then, new commitments, rework, assignment acceptance, and managed native work admission are suspended. A conversation classification is not permission to resume stopped work.
 
-Use the agent identifier, not its display name, in configuration and delegation.
-For example, set `agents.rings-owner.model` for Seven. Omit a subagent's
-`model` to inherit the parent session's model.
+Use `/rings-correct <text>` for an immediate correction without model classification. It conservatively affects all current work. A bounded typed classification can preserve explicitly unaffected outcomes, but also invalidates affected owner descendants and dependent outcomes. Old stale work is not revived.
 
-Ash nazg's native `subagent` catalog includes `rings-worker`, `rings-owner`,
-and `rings-wizard`. Owners see `rings-worker`. Delegate by agent ID without
-adding a model override: OpenCode applies that role's configured model.
-`general` remains available and inherits the parent's model unless configured
-otherwise. The catalog describes roles; it is not a permission grant.
+After rework, require a real new check, not a newly labelled old result. Rework, new assignments, and explicit material-change milestones stale prior acceptance reviews. Choose a fresh artifact revision key and invite all Three again. Accept all current outcomes before requesting acceptance reviews. Run the integrated behavioral check after outcome acceptance and record fresh original evidence. Preserve failing baselines without selecting them as passing acceptance proof.
 
-The active session's selected model takes precedence over an agent's default.
-Changing a profile does not retarget existing child sessions. Verify role-model
-changes with fresh children and inspect their actual assistant-message models.
-Keeping Astra as coordinator therefore still produces Astra coordination turns;
-the role catalog fixes child selection, not the coordinator model.
+## Stop and recovery
 
-## Work
+Use native Stop or `/rings-stop`. Native Stop in a managed participant applies to its workflow, not an unrelated workflow. When Ash-nazg is idle, the TUI bridge uses the configured Stop binding and a second-press confirmation. It yields to native dialogs and active-session controls.
 
-Describe the outcome you want and any real constraints:
+Stop fences new admissions before requesting interruption. A busy native interrupt can return while execution or cleanup remains active. Do not report confirmed cancellation from that receipt. Inspect outstanding native admissions, background work, observed sessions, and cancellation status.
 
-```text
-Fix the invoice discount calculation. Keep the public API unchanged.
-Investigate, implement, and run relevant checks.
-```
+An unknown start must not be replayed. A missing child binding does not prove that no child started. Preserve the trace and inspect the actual native lineage and dispatch marker.
 
-Ash nazg can work directly, delegate bounded tasks or sub-goals through native
-`subagent` (`rings-worker`, `rings-owner`, `rings-wizard`), and consult
-persistent Elven reviewers through `tools.rings.review`:
+Current candidate source registers the following recovery interfaces. Final-candidate validation is still required; confirm installed help and diagnostics before use.
 
-```js
-return await tools.rings.review({
-  perspective: "vilya",
-  prompt: "Check whether invoice discount edge cases hold before tax."
-})
-```
+- `/rings-reconcile {"dispatch":"<dispatch-id>","session":"<native-session-id>","action":"attach"}`
+- Use the same JSON with `"action":"terminate"` to reconcile verified termination instead.
+- An abandoned admission requires a positively identified native child and a completed originating parent receipt. Both `attach` and `terminate` require the `session` field. If no matching child can be proved, the outcome remains blocked.
+- `/rings-reconcile {"message":"<outbox-id>","action":"delivery"}` settles only a matching native message ID and payload receipt. Missing or conflicting evidence remains blocked.
+- `/rings-resume` is separate explicit human authorization after reconciliation.
+- Typed `rings.continue` can admit safe pending dispatches owned by its registered parent in an active workflow. It does not clear Stop or replay uncertain starts.
 
-Pass `sessionID` to native `subagent` when continuing an owner or requesting
-rework in the same builder session.
-See [coordination](coordination.md) for reviewer lifetimes and Wizard
-investigations, and [scenarios](scenarios.md) for starter projects.
+Reconciliation belongs to the original human-facing session in a stopped workflow. It checks native parent, agent ID, location, durable observation or dispatch marker, and quiescence. Attach requires the admitted dispatch marker and current objective revision. It cannot replace a persistent actor identity. It does not resume the workflow.
 
-## Status and Stop
+On explicit human resume, the engine can recreate a queued assignment only when durable event history proves that Stop cancelled its pending dispatch before any admission, binding, or native observation. It retains the original actor and parent and preserves the cancelled dispatch. A possibly admitted start is never replayed. Pending assignments that cannot meet this proof become visibly blocked.
 
-- `/rings-doctor` runs a zero-model-call health check of plugin version, runtime compatibility, live profiles, tools, and commands.
-- Doctor reports intended catalog additions and agent/session model settings.
-  These are configuration checks, not proof of delivery to a provider or model
-  availability. Integration tests capture the actual provider-request catalog.
-- Native OpenCode session views report child sessions, outcomes, and token/cost usage.
-- Native Stop on an active controller interrupts owned descendants and suppresses
-  child-completion restarts until you send a new prompt.
-- The terminal extension handles native Stop when a Rings controller is idle but descendants still run.
-  Press the configured Stop shortcut twice within 1.5 seconds.
-  The first press requests confirmation. The second cancels the workflow without a model request.
-  Native dialogs and active-session controls retain priority.
-- `/rings-stop` remains the fallback for clients without the terminal extension.
-- The native subagent picker can interrupt one selected worker.
-  This is not a workflow stop; its completion notice can start another coordinator turn.
+If admission remains in flight, the previous host outcome is unverifiable, or no matching session can be proved, recovery stays blocked. Start a fresh Ash-nazg workflow when safe reconciliation is not possible. Termination does not remove a required outcome or grant permission to forget it. A status question never authorizes resume.
 
-See [differences from Build](limitations.md) for operational notes.
+## Cutover and records
+
+Identify existing workflows and finish or stop them deliberately. The candidate supports only its current schema and invariants, with no automatic migration. Preserve unsupported legacy or development records for inspection. Do not rewrite their fields to satisfy new assertions.
+
+Rollback means restoring the earlier package and configuration with its own state. Do not point an older release at the candidate's store. Consult `implementation-status.md` for actual acceptance and cutover evidence; this guide is not that evidence.
+
+Late reports after closure remain separate observations, not accepted-result changes. Preserve useful traces when reporting defects. Remove sensitive objectives and evidence before sharing logs or stores. Never include credentials.
+
+
+## Read-only turns and proposal replies
+
+A stopped Ash-nazg turn and a reported outcome do not retain general execution authority. The direct native `rings_control` tool provides status and original-Ash input classification without arbitrary JavaScript. In an active workflow it also supports attributed clarification messages from read-only participants; stopped messaging remains rejected. Generic `execute`, shell, edit, and unknown or MCP side-effecting tools remain blocked until human resume or permitted rework restores authority. Classifying a correction does not authorize resume.
+
+A disposition has a `dispositionVersion`. Its author must pass that exact number as `proposal` when acknowledging or reopening it. A delayed reply to an older proposal cannot acknowledge a newer rationale. Direct responses to an unresolved claim do not require a proposal version.

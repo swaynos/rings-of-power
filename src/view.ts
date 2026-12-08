@@ -1,0 +1,23 @@
+import { revision, type Workflow } from "./schema.js";
+export function council(w: Workflow): string {
+  const lines = [`## Rings Council: ${w.state}`, `Workflow: ${w.id} · schema ${w.schema} · objective ${revision(w)} · event ${w.sequence}`, "", `Objective: ${w.objectives.at(-1)!.text}`, "", "### Participants"];
+  for (const a of Object.values(w.actors)) lines.push(`- ${a.id} (${a.role}): ${a.sessionID ? `[session](opencode://session/${a.sessionID})` : "not yet dispatched"}`);
+  lines.push("", "### Outcomes");
+  for (const a of Object.values(w.assignments)) lines.push(`- ${a.id}: ${a.state} — ${a.objective}; evidence: ${a.evidence.join(", ") || "none"}`);
+  lines.push("", "### Reviews");
+  for (const r of Object.values(w.reviews)) lines.push(`- ${r.id}: ${r.perspective} · ${r.milestone} · ${r.state} · ${r.artifact}${r.response ? " — " + r.response : r.missingReason ? " — " + r.missingReason : ""}`);
+  lines.push("", "### Concerns");
+  for (const c of Object.values(w.concerns)) lines.push(`- ${c.id}: ${c.disposition} · author ${c.author} · ${c.property} — ${c.claim}; rationale: ${c.rationale ?? "none"}; proposed resolution: ${c.resolution}; reopen if: ${c.reopen}; disposition proposal ${c.dispositionVersion} acknowledgement: ${c.acknowledged ? "received" : "not received"}${c.missingReason ? " (" + c.missingReason + ")" : ""}`);
+  lines.push("", "### Evidence");
+  for (const e of Object.values(w.evidence)) lines.push(`- ${e.id}: ${e.result} · ${e.artifact}@${e.identity} · ${e.method} · ${e.behavior}; limits: ${e.limits || "none reported"}${e.retainedFrom ? "; retained from " + e.retainedFrom + " for " + e.applicability?.assignment : ""}`);
+  const uncertain = Object.values(w.dispatches).filter(d => ["pending", "starting", "uncertain", "failed"].includes(d.state));
+  if (uncertain.length) lines.push("", "### Dispatch limits", ...uncertain.map(d => `- ${d.id}: ${d.state} — ${d.error ?? "inspect native session before retry"}`));
+  const bound = new Set(Object.values(w.actors).flatMap(a => a.sessionID ? [a.sessionID] : []));
+  const unbound = [...new Set(Object.values(w.dispatches).flatMap(d => d.observedSessions ?? []))].filter(id => !bound.has(id));
+  if (unbound.length) lines.push("", "### Observed unbound native sessions", ...unbound.map(id => `- ${id}: cancellation ${w.cancellations[id] ?? "not yet confirmed"}; inspect before reconciliation`));
+  for (const [id, state] of Object.entries(w.cancellations)) if (state !== "confirmed") lines.push(`- Cancellation ${id}: ${state}`);
+  if (Object.keys(w.background).length) lines.push("", "### Background work", ...Object.entries(w.background).map(([id, job]) => `- ${id}: ${job.kind} owned by ${job.sessionID}; completion unconfirmed`));
+  const late = Object.values(w.lateReports ?? {});
+  if (late.length) lines.push("", `### Late observations (${late.length})`, ...late.slice(-5).map(r => `- ${r.assignment} from ${r.reporter}: ${r.report}; accepted outcome unchanged`));
+  return lines.join("\n");
+}

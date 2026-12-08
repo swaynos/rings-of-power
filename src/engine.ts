@@ -1,0 +1,534 @@
+import { posix } from "node:path";
+import { createHash } from "node:crypto";
+import { Store } from "./store.js";
+import { SCHEMA, perspectives, revision, envelopeContentHash, type Actor, type Assignment, type Concern, type Dispatch, type Evidence, type Objective, type Review, type Role, type Workflow } from "./schema.js";
+
+export const stable = (...parts: string[]) => createHash("sha256").update(parts.join("\0")).digest("hex").slice(0, 24);
+const required = (text: string, field: string) => { if (!text?.trim()) throw new Error(`${field} must not be empty`); return text; };
+export class Engine {
+  constructor(readonly store: Store, readonly now = Date.now, readonly reviewWindow = 120000) {}
+  start(root: string, directory: string, objective: Omit<Objective, "revision">, operation: string): Workflow {
+    const id = `workflow-${stable(root)}`;
+    return this.store.change(id, operation, old => {
+      if (old) throw new Error("This session already has a workflow. Use its current tools or start a fresh session.");
+      required(objective.text, "Objective"); required(objective.source, "Source"); required(objective.acceptance, "Acceptance");
+      const w: Workflow = { schema: SCHEMA, id, root, directory, state: "active", generation: 0, sequence: 0, objectives: [{ ...objective, revision: 1 }], actors: { ash: { id: "ash", role: "ash-nazg", sessionID: root, parent: "" }, gm: { id: "gm", role: "game-master", parent: "ash" } }, assignments: {}, reviews: {}, concerns: {}, evidence: {}, messages: {}, dispatches: {}, cancellations: {}, humanInputs: {}, humanExecution: false, background: {} };
+      this.dispatch(w, "gm", "ash", "Coordinate this objective. First call rings.plan. The engine will invite all Three.\n" + JSON.stringify(objective), operation);
+      return w;
+    });
+  }
+  actor(w: Workflow, sessionID: string): Actor {
+    const a = Object.values(w.actors).find(a => a.sessionID === sessionID);
+    if (!a) throw new Error("The calling session is not a registered participant"); return a;
+  }
+  edit(id: string, sessionID: string, operation: string, roles: Role[], action: (w: Workflow, actor: Actor) => void, active = true): Workflow {
+    return this.store.change(id, operation, w => {
+      if (!w) throw new Error("Workflow not found");
+      if (active && w.state !== "active") throw new Error(`Workflow is ${w.state}; internal messages cannot resume it`);
+      const actor = this.actor(w, sessionID);
+      if (!roles.includes(actor.role)) throw new Error(`Role ${actor.role} cannot perform this operation`);
+      action(w, actor); return w;
+    });
+  }
+  private dispatch(w: Workflow, actor: string, parent: string, text: string, key: string, reference?: string): void {
+    // An unbound persistent actor may already be starting. Queue behind that
+    // creation, including uncertain starts: absence of a binding is not absence.
+    if (w.actors[actor]?.sessionID || Object.values(w.dispatches).some(d => d.actor === actor && ["pending", "starting", "uncertain"].includes(d.state))) {
+      this.send(w, parent, actor, reference ? "review" : "discussion", text, key, reference); return;
+    }
+    const id = `dispatch-${stable(key, actor)}`;
+    w.dispatches[id] ??= { id, actor, parent, text, revision: revision(w), generation: w.generation, state: "pending", ...(reference ? { reference } : {}) };
+  }
+  private send(w: Workflow, from: string, to: string, kind: string, text: string, key: string, reference?: string): void {
+    if (!w.actors[to]) throw new Error(`Unknown recipient ${to}`);
+    const id = `message-${stable(key, from, to)}`;
+    const envelope = { id, nativeID: `msg_${stable(w.id, id)}`, from, to, kind, text, revision: revision(w), generation: w.generation, state: "pending" as const, ...(reference ? { reference } : {}) };
+    w.messages[id] ??= { ...envelope, contentHash: envelopeContentHash(envelope) };
+  }
+  plan(id: string, session: string, op: string, milestone: Review["milestone"], artifact: string, text: string): Workflow {
+    return this.edit(id, session, op, ["game-master"], w => {
+      this.noPendingHuman(w); required(artifact, "Artifact identity"); required(text, "Review question");
+      if (milestone !== "plan") this.planOpportunities(w);
+      if (milestone === "acceptance" && Object.values(w.assignments).some(a => a.revision === revision(w) && a.state !== "accepted")) throw new Error("Accept all current outcomes with rings.accept_assignment before requesting acceptance reviews. Reported is not accepted; pending, running, blocked or stale current outcomes are not ready.");
+      if (milestone === "change") this.invalidateAcceptance(w, "material-change");
+      for (const perspective of perspectives) {
+        const rid = `review-${stable(String(revision(w)), milestone, artifact, perspective)}`;
+        if (w.reviews[rid]?.state === "stale") throw new Error("This artifact revision key has stale review opportunities after rework. Choose a fresh artifact revision key and create all Three opportunities; do not reuse the invalidated key.");
+        if (w.reviews[rid]) continue;
+        w.actors[perspective] ??= { id: perspective, role: perspective, parent: "gm" };
+        w.reviews[rid] = { id: rid, milestone, artifact, revision: revision(w), perspective, question: text, state: "pending", due: this.now() + this.reviewWindow };
+        const prompt = `Review opportunity ${rid}. Milestone: ${milestone}. Artifact: ${artifact}.\n${text}\nUse rings.review_result with this review ID. Inspect relevant source evidence. No concern is an allowed answer.`;
+        if (w.actors[perspective]!.sessionID) this.send(w, "gm", perspective, "review", prompt, rid, rid);
+        else this.dispatch(w, perspective, "gm", prompt, rid, rid);
+      }
+    });
+  }
+  message(id: string, session: string, op: string, to: string, text: string): Workflow {
+    return this.edit(id, session, op, ["ash-nazg", "game-master", "owner", "worker", "wizard", ...perspectives], (w, a) => {
+      this.commitment(w, a); required(text, "Message");
+      if (a.role !== "game-master" && to !== "gm" && !(a.role === "owner" && w.actors[to]?.parent === a.id)) throw new Error("Send through the Game Master or to an owned worker");
+      this.send(w, a.id, to, "discussion", text, op);
+    });
+  }
+  assign(id: string, session: string, op: string, input: { role: "owner" | "worker" | "wizard"; objective: string; boundaries: string; acceptance: string; dependencies: string[]; writes: string[]; dispute?: string }): Workflow {
+    return this.edit(id, session, op, ["game-master", "owner"], (w, a) => {
+      this.commitment(w, a);
+      if (a.role === "owner" && w.assignments[a.assignment!]?.state === "reported") throw new Error("A reported owner cannot create new work until its assignment is reworked; clarification messages remain available");
+      if (a.role === "owner" && input.role !== "worker") throw new Error("Owners can assign only workers");
+      this.planOpportunities(w);
+      required(input.objective, "Objective"); required(input.boundaries, "Boundaries"); required(input.acceptance, "Acceptance");
+      for (const dep of input.dependencies) if (!w.assignments[dep]) throw new Error(`Unknown dependency ${dep}`);
+      if (input.dependencies.some(dep => w.assignments[dep]!.state !== "accepted" || w.assignments[dep]!.revision !== revision(w))) throw new Error("An assignment dependency is not currently accepted");
+      const normalized = this.normalizeWrites(input.writes);
+      const parent = a.assignment ? w.assignments[a.assignment]! : undefined;
+      if (parent && normalized.some(p => !parent.writes.some(q => this.contains(q, p)))) throw new Error("Delegated write scope must remain within the owner's declared boundaries");
+      if (input.role === "wizard") {
+        const c = w.concerns[input.dispute ?? ""];
+        if (!c || c.disposition !== "unresolved" || !c.responses.some(response => response.actor !== c.author)) throw new Error("Wizard requires an unresolved concern and a direct response attempt");
+        if (Object.values(w.assignments).some(t => t.dispute === c.id && ["pending", "running"].includes(t.state))) throw new Error("This dispute already has an active Wizard");
+      }
+      const aid = `assignment-${stable(op)}`; const actorID = `${input.role}-${stable(op)}`;
+      w.actors[actorID] = { id: actorID, role: input.role, parent: a.id, assignment: aid };
+      const assignment: Assignment = { id: aid, actor: actorID, owner: a.id, revision: revision(w), ...input, writes: normalized, state: "pending", evidence: [], changedAtSequence: w.sequence + 1 };
+      this.availableWrites(w, assignment);
+      w.assignments[aid] = assignment;
+      this.invalidateAcceptance(w, "new-assignment");
+      this.dispatch(w, actorID, a.id, this.assignmentPrompt(w, assignment), op);
+    });
+  }
+  private assignmentPrompt(w: Workflow, assignment: Assignment): string {
+    const dispute = assignment.dispute ? w.concerns[assignment.dispute] : undefined;
+    return `Assignment ${assignment.id}.\n${JSON.stringify(assignment)}\n${dispute ? `Disputed question and direct response: ${JSON.stringify(dispute)}\nInvestigate independently. State what evidence would change the recommendation.` : ""}\nReport with rings.result. Do not claim completion from prose alone.`;
+  }
+  evidence(id: string, session: string, op: string, input: Omit<Evidence, "id" | "revision" | "reporter" | "sequence" | "retainedFrom" | "applicability">): Workflow {
+    return this.edit(id, session, op, ["game-master", "owner", "worker", "wizard", ...perspectives], (w, a) => {
+      if (w.state === "closed") throw new Error("Closed acceptance evidence is immutable");
+      for (const field of ["artifact", "identity", "method", "behavior"] as const) required(input[field], field);
+      if (Object.values(w.actors).some(actor => input.identity === actor.id || input.identity === actor.sessionID)) throw new Error("Evidence identity must identify the artifact revision, not its reporter. Use the exact revision key from the acceptance review or a content hash.");
+      const eid = `evidence-${stable(op)}`; w.evidence[eid] = { artifact: input.artifact, identity: input.identity, method: input.method, result: input.result, behavior: input.behavior, limits: input.limits, id: eid, revision: a.assignment ? w.assignments[a.assignment]!.revision : revision(w), reporter: a.id, sequence: w.sequence + 1 };
+    }, false);
+  }
+  result(id: string, session: string, op: string, assignmentID: string, report: string, evidenceIDs: string[]): Workflow {
+    return this.edit(id, session, op, ["owner", "worker", "wizard"], (w, a) => {
+      const task = w.assignments[assignmentID];
+      if (!task || task.actor !== a.id) throw new Error("Only the assigned actor can report this assignment");
+      for (const eid of evidenceIDs) if (!w.evidence[eid]) throw new Error(`Unknown evidence ${eid}`);
+      required(report, "Report");
+      if (w.state !== "active" || !["running", "blocked"].includes(task.state) || task.revision !== revision(w) || !this.eligibleChain(w, a, true)) {
+        const rid = `late-report-${stable(op)}`;
+        (w.lateReports ??= {})[rid] = { id: rid, assignment: task.id, reporter: a.id, revision: task.revision, generation: w.generation, report, evidence: evidenceIDs, observedAt: this.now() };
+        if (w.state === "stopped" && task.state !== "accepted") { task.state = "stale"; task.changedAtSequence = w.sequence + 1; }
+        return;
+      }
+      task.report = report; task.evidence = evidenceIDs; task.state = "reported"; task.changedAtSequence = w.sequence + 1;
+      if (w.state === "active") this.send(w, a.id, task.owner, "result", JSON.stringify(task), op, assignmentID);
+    }, false);
+  }
+  acceptAssignment(id: string, session: string, op: string, assignmentID: string): Workflow {
+    return this.edit(id, session, op, ["game-master", "owner"], (w, a) => {
+      this.commitment(w, a);
+      const t = w.assignments[assignmentID];
+      if (!t || t.owner !== a.id || t.revision !== revision(w) || t.state !== "reported") throw new Error("Only the owner can accept a reported assignment");
+      if (Object.values(w.assignments).some(child => this.ancestor(w, t, child) && child.revision === revision(w) && child.state !== "accepted")) throw new Error("Delegated outcomes remain unaccepted");
+      this.checkEvidence(w, t.evidence, t.id); t.state = "accepted"; t.changedAtSequence = w.sequence + 1;
+    });
+  }
+  rework(id: string, session: string, op: string, assignmentID: string, text: string): Workflow {
+    return this.edit(id, session, op, ["game-master", "owner"], (w, a) => {
+      this.commitment(w, a);
+      const t = w.assignments[assignmentID];
+      if (!t || t.owner !== a.id || t.revision !== revision(w) || !["reported", "blocked"].includes(t.state)) throw new Error("Rework requires an owned current reported or blocked assignment, not pending, running, accepted or stale work");
+      if (!w.actors[t.actor]?.sessionID || Object.values(w.dispatches).some(d => d.actor === t.actor && ["pending", "starting", "uncertain"].includes(d.state))) throw new Error("Rework requires a confirmed actor session and reconciled native dispatch");
+      required(text, "Rework request"); this.availableWrites(w, t); t.state = "running"; t.evidence = []; t.changedAtSequence = w.sequence + 1; t.reworkedAtSequence = w.sequence + 1;
+      this.invalidateAcceptance(w, "rework");
+      this.send(w, a.id, t.actor, "rework", text, op, assignmentID);
+    });
+  }
+  reviewResult(id: string, session: string, op: string, reviewID: string, response: string, concern?: Omit<Concern, "id" | "author" | "revision" | "artifact" | "disposition" | "dispositionVersion" | "acknowledged" | "responses" | "notifiedAt" | "missingReason" | "notificationDue" | "responseDue">): Workflow {
+    return this.edit(id, session, op, [...perspectives], (w, a) => {
+      const r = w.reviews[reviewID];
+      if (!r || r.perspective !== a.id || r.revision !== revision(w) || r.state === "stale") throw new Error("Review does not belong to this perspective or revision");
+      if (r.state === "answered") throw new Error("Review already answered; respond to its concern instead");
+      required(response, "Review response"); r.response = response; r.state = "answered"; delete r.missingReason;
+      if (concern) {
+        required(concern.property, "Protected property"); required(concern.claim, "Disputed claim"); required(concern.resolution, "Practical resolution"); required(concern.reopen, "Reopen condition");
+        for (const e of concern.evidence) if (!w.evidence[e]) throw new Error(`Unknown concern evidence ${e}`);
+        const cid = `concern-${stable(reviewID)}`;
+        w.concerns[cid] = { property: concern.property, claim: concern.claim, evidence: concern.evidence, resolution: concern.resolution, reopen: concern.reopen, id: cid, author: a.id, revision: r.revision, artifact: r.artifact, disposition: "unresolved", dispositionVersion: 0, acknowledged: false, responses: [] }; r.concern = cid;
+      }
+      this.send(w, a.id, "gm", "review-result", JSON.stringify({ review: r, concern: r.concern ? w.concerns[r.concern] : undefined }), op);
+    });
+  }
+  respond(id: string, session: string, op: string, concernID: string, text: string, reopen: boolean, proposal?: number): Workflow {
+    return this.edit(id, session, op, ["ash-nazg", "game-master", "owner", "worker", "wizard", ...perspectives], (w, a) => {
+      const c = w.concerns[concernID]; if (!c) throw new Error("Concern not found"); required(text, "Response");
+      if (reopen && a.id !== c.author && a.role !== "game-master") throw new Error("Only the author or Game Master can reopen a concern");
+      // A reply identifies the proposal it actually saw, never whichever one
+      // happens to be current when a delayed native turn eventually arrives.
+      const latest = () => new Error(`Concern ${c.id} requires the exact current proposal version ${c.dispositionVersion}. Read rings.status and pass proposal: ${c.dispositionVersion}; an older or missing version cannot acknowledge or reopen this disposition.`);
+      if (proposal !== undefined && (!Number.isSafeInteger(proposal) || proposal < 0 || proposal > c.dispositionVersion)) throw latest();
+      if ((c.disposition !== "unresolved" && (a.id === c.author || reopen)) || (reopen && proposal !== undefined)) {
+        if (proposal !== c.dispositionVersion) throw latest();
+      }
+      c.responses.push({ actor: a.id, text, ...(proposal !== undefined ? { proposal } : {}) });
+      if (reopen) { c.disposition = "unresolved"; c.acknowledged = false; delete c.responseDue; delete c.notificationDue; delete c.notifiedAt; delete c.missingReason; }
+      else if (a.id === c.author && c.disposition !== "unresolved") { c.acknowledged = true; delete c.responseDue; delete c.notificationDue; delete c.missingReason; }
+      this.send(w, a.id, a.id === "gm" ? c.author : "gm", "concern-response", JSON.stringify(c), op);
+    });
+  }
+  dispose(id: string, session: string, op: string, concernID: string, disposition: Exclude<Concern["disposition"], "unresolved">, rationale: string): Workflow {
+    return this.edit(id, session, op, ["game-master"], w => {
+      this.noPendingHuman(w);
+      const c = w.concerns[concernID]; if (!c) throw new Error("Concern not found"); required(rationale, "Rationale");
+      if (c.dispositionVersion === Number.MAX_SAFE_INTEGER) throw new Error("Concern proposal versions exhausted; preserve history and start a fresh workflow");
+      c.dispositionVersion++; c.disposition = disposition; c.rationale = rationale; c.decisionMaker = "gm"; c.acknowledged = false; c.notificationDue = this.now() + this.reviewWindow; delete c.responseDue; delete c.notifiedAt; delete c.missingReason;
+      this.send(w, "gm", c.author, "disposition", `Proposed disposition version ${c.dispositionVersion}. Challenge or acknowledge it with rings.concern_response and proposal: ${c.dispositionVersion}.\n${JSON.stringify(c)}`, op, `proposal:${concernID}:${c.dispositionVersion}`);
+    });
+  }
+  correct(id: string, op: string, source: string, text: string, affected: string[] | "all" = "all"): Workflow {
+    return this.store.change(id, op, w => {
+      if (!w || w.state === "closed") throw new Error("No open workflow");
+      this.applyCorrection(w, op, source, text, affected);
+      return w;
+    });
+  }
+  private applyCorrection(w: Workflow, op: string, source: string, text: string, affected: string[] | "all"): void {
+      required(text, "Human correction");
+      const previous = w.objectives.at(-1)!;
+      w.objectives.push({ ...previous, revision: previous.revision + 1, source, text, interpretation: "Human correction: reconcile the source instruction with the prior objective." });
+      delete w.acceptedArtifact;
+      const current = Object.values(w.assignments).filter(a => a.revision === previous.revision && a.state !== "stale");
+      const retained = new Set(current.filter(a => affected !== "all" && !affected.includes(a.id)).map(a => a.id));
+      if (affected !== "all") for (const aid of affected) if (!w.assignments[aid]) throw new Error(`Unknown affected assignment ${aid}`);
+      // Ownership and explicit dependencies both carry invalidation transitively.
+      let changed = true;
+      while (changed) {
+        changed = false;
+        for (const a of current) {
+          const parent = w.actors[a.owner]?.assignment;
+          if (retained.has(a.id) && ((parent && !retained.has(parent)) || a.dependencies.some(dep => !retained.has(dep)))) { retained.delete(a.id); changed = true; }
+        }
+      }
+      for (const a of current) {
+        a.changedAtSequence = w.sequence + 1;
+        if (!retained.has(a.id)) { a.state = "stale"; const sid = w.actors[a.actor]?.sessionID; if (sid) w.cancellations[sid] = "pending"; }
+        else {
+          a.revision = revision(w);
+          a.evidence = a.evidence.map(eid => {
+            const old = w.evidence[eid];
+            if (!old || old.revision !== previous.revision) throw new Error("Retained outcome lacks evidence applicable to the immediately previous revision");
+            const retainedID = `evidence-retained-${stable(op, a.id, eid)}`;
+            w.evidence[retainedID] = { ...old, id: retainedID, revision: revision(w), retainedFrom: eid, applicability: { source, correction: op, assignment: a.id, rationale: "Human explicitly classified this outcome as unaffected; ownership and dependency closure excluded affected outcomes." } };
+            return retainedID;
+          });
+        }
+      }
+      for (const r of Object.values(w.reviews)) r.state = "stale";
+      for (const d of Object.values(w.dispatches)) if (["pending", "starting", "uncertain"].includes(d.state)) {
+        const actor = w.actors[d.actor]!;
+        if (actor.assignment && w.assignments[actor.assignment]!.revision === revision(w) && w.assignments[actor.assignment]!.state !== "stale") {
+          d.revision = revision(w);
+          if (d.state === "pending") d.text = `Retained unaffected assignment after human correction.\n${JSON.stringify(w.assignments[actor.assignment])}`;
+        } else if (actor.role === "game-master" && d.state === "pending") {
+          d.revision = revision(w); d.text = `Coordinate the corrected objective. First create plan reviews.\n${JSON.stringify(w.objectives.at(-1))}`;
+        } else d.state = d.state === "pending" ? "cancelled" : "uncertain";
+      }
+      for (const m of Object.values(w.messages)) {
+        if (m.state === "pending") { m.state = "cancelled"; m.error = "superseded-by-human-correction"; }
+        else if (m.state === "sending") m.error = "superseded delivery requires native reconciliation";
+      }
+      if (w.state === "active") {
+        this.send(w, "ash", "gm", "human-correction", `Source ${source}: ${text}\nReconcile affected work. Create plan reviews for the new objective revision.`, op);
+        for (const a of Object.values(w.actors)) if (a.sessionID && a.id !== "ash" && a.id !== "gm") this.send(w, "ash", a.id, "human-correction", `Objective revision ${revision(w)} changed. Read rings.status before further work. Source ${source}: ${text}`, op);
+      }
+  }
+  humanInput(id: string, source: string, text: string): Workflow {
+    return this.store.change(id, `human-input:${source}`, w => {
+      if (!w) throw new Error("Workflow not found");
+      w.humanInputs[source] = { text, state: "pending" }; w.humanExecution = true; return w;
+    });
+  }
+  classifyHuman(id: string, session: string, op: string, source: string, effect: "conversation" | "correction", affected: string[]): Workflow {
+    return this.edit(id, session, op, ["ash-nazg"], w => {
+      const input = w.humanInputs[source]; if (!input || input.state !== "pending") throw new Error("Source is not pending original human input");
+      if (effect === "correction") {
+        if (w.state === "closed") throw new Error("This workflow is closed. Start a fresh Ash-nazg session for a new objective.");
+        for (const target of affected) if (target !== "*" && !w.assignments[target]) throw new Error(`Unknown affected assignment ${target}`);
+        if (!affected.length) throw new Error("A correction needs explicit affected assignments or [*]");
+        this.applyCorrection(w, op, source, input.text, affected.includes("*") ? "all" : affected);
+      }
+      input.state = effect;
+    }, false);
+  }
+  /** Called only after VERIFIED native prompt/synthetic-message admission. */
+  markNotified(id: string, op: string, reference: string): Workflow {
+    return this.store.change(id, op, w => {
+      if (!w) throw new Error("Workflow not found");
+      if (w.state === "closed") return w;
+      // Admission can arrive after execution has already failed. Preserve the
+      // trusted terminal classification atomically, not in a later repair write.
+      const r = w.reviews[reference];
+      if (r && r.revision === revision(w) && !["answered", "stale"].includes(r.state) && !r.missingReason?.startsWith("native-execution-failed:")) {
+        r.notifiedAt = this.now(); r.due = this.now() + this.reviewWindow; r.state = "pending"; delete r.missingReason;
+      }
+      const proposal = /^proposal:(concern-[^:]+):([1-9][0-9]*)$/.exec(reference);
+      const c = proposal ? w.concerns[proposal[1]!] : undefined;
+      if (c && reference === `proposal:${c.id}:${c.dispositionVersion}` && c.disposition !== "unresolved" && !c.acknowledged && c.notifiedAt === undefined && !c.missingReason?.startsWith("native-execution-failed:")) {
+        c.notifiedAt = this.now(); c.responseDue = this.now() + this.reviewWindow; delete c.notificationDue; delete c.missingReason;
+      }
+      return w;
+    });
+  }
+  private invalidateAcceptance(w: Workflow, reason: string): void {
+    const stale = new Set(Object.values(w.reviews).filter(r => r.revision === revision(w) && r.milestone === "acceptance").map(r => r.id));
+    for (const rid of stale) w.reviews[rid]!.state = "stale";
+    // Keep historical advice and concerns, but do not admit an obsolete question.
+    for (const m of Object.values(w.messages)) if (m.state === "pending" && m.reference && stale.has(m.reference)) { m.state = "cancelled"; m.error = `acceptance-review-invalidated-by-${reason}`; }
+    for (const d of Object.values(w.dispatches)) if (d.state === "pending" && d.reference && stale.has(d.reference)) d.state = "cancelled";
+  }
+  private planOpportunities(w: Workflow): void {
+    for (const p of perspectives) if (!Object.values(w.reviews).some(r => r.perspective === p && r.milestone === "plan" && r.revision === revision(w) && r.state !== "stale")) throw new Error(`Create all Three current plan review opportunities first; missing ${p}`);
+  }
+  private eligibleChain(w: Workflow, actor: Actor, reporting = false): boolean {
+    const seen = new Set<string>();
+    let current: Actor | undefined = actor;
+    while (current?.assignment) {
+      if (seen.has(current.id)) return false;
+      seen.add(current.id);
+      const t: Assignment | undefined = w.assignments[current.assignment];
+      const states = reporting && current.id === actor.id ? ["running", "blocked"] : ["pending", "running", "reported"];
+      if (!t || t.actor !== current.id || t.revision !== revision(w) || !states.includes(t.state)) return false;
+      current = w.actors[t.owner];
+    }
+    return current?.id === "gm" || current?.id === "ash" || (current !== undefined && perspectives.some(p => p === current!.role));
+  }
+  private commitment(w: Workflow, actor: Actor): void {
+    this.noPendingHuman(w);
+    if (actor.role !== "game-master" && !this.eligibleChain(w, actor)) throw new Error("Caller and every owner require current eligible assignments, not stale, blocked or accepted work");
+  }
+  private normalizeWrites(writes: string[]): string[] {
+    return writes.map(p => {
+      if (!p?.trim() || p.startsWith("/") || p.split("/").includes("..") || /[\\*?\[\]]/.test(p)) throw new Error("Write boundaries must be relative paths without parent traversal");
+      const normalized = posix.normalize(p).replace(/\/+$/, "");
+      if (!normalized || normalized === ".") throw new Error("Repository-root write boundaries are not allowed; declare explicit relative paths");
+      return normalized;
+    });
+  }
+  private scopeKey(path: string): string {
+    // APFS/Windows can alias case and Unicode spellings. Be conservative there,
+    // without rewriting declared paths or inventing case aliases on Linux.
+    return process.platform === "darwin" || process.platform === "win32" ? path.normalize("NFC").toUpperCase().toLowerCase().normalize("NFC") : path;
+  }
+  private contains(parent: string, child: string): boolean {
+    const p = this.scopeKey(parent); const c = this.scopeKey(child);
+    return c === p || c.startsWith(p + "/");
+  }
+  private ancestor(w: Workflow, parent: Assignment, child: Assignment): boolean {
+    const visited = new Set<string>();
+    let owner = w.actors[child.owner];
+    while (owner?.assignment && !visited.has(owner.assignment)) {
+      if (owner.assignment === parent.id) return true;
+      visited.add(owner.assignment); owner = w.actors[w.assignments[owner.assignment]!.owner];
+    }
+    return false;
+  }
+  private availableWrites(w: Workflow, task: Assignment): void {
+    const writes = this.normalizeWrites(task.writes);
+    for (const other of Object.values(w.assignments)) {
+      if (other.id === task.id) continue;
+      // A failed owner/worker is not proof that its shell or descendants stopped.
+      // Reserve the whole declared owner scope until every recorded obligation
+      // in its actor subtree is quiescent, even when the outcome is blocked.
+      const actors = new Set([other.actor]);
+      for (let size = -1; size !== actors.size;) { size = actors.size; for (const actor of Object.values(w.actors)) if (actors.has(actor.parent)) actors.add(actor.id); }
+      const dispatches = Object.values(w.dispatches).filter(d => actors.has(d.actor));
+      const sessions = new Set([...Object.values(w.actors).filter(a => actors.has(a.id)).flatMap(a => a.sessionID ? [a.sessionID] : []), ...dispatches.flatMap(d => [...(d.observedSessions ?? []), ...(d.sessionID ? [d.sessionID] : [])])]);
+      const live = ["pending", "running", "reported"].includes(other.state)
+        || Object.values(w.background).some(b => sessions.has(b.sessionID))
+        || [...sessions].some(sid => w.cancellations[sid] && w.cancellations[sid] !== "confirmed")
+        || dispatches.some(d => ["pending", "starting", "uncertain"].includes(d.state) || w.background[`native-admission:${d.id}`]);
+      if (!live) continue;
+      const theirs = this.normalizeWrites(other.writes);
+      const delegated = other.revision === revision(w) && task.revision === revision(w) && !["stale", "blocked"].includes(other.state) && (this.ancestor(w, other, task) ? writes.every(p => theirs.some(q => this.contains(q, p))) : this.ancestor(w, task, other) && theirs.every(p => writes.some(q => this.contains(q, p))));
+      if (!delegated && writes.some(p => theirs.some(q => this.contains(p, q) || this.contains(q, p)))) throw new Error(`Write boundary conflicts with ${other.id}; isolate or serialize the work`);
+    }
+  }
+  private noPendingHuman(w: Workflow): void {
+    if (Object.values(w.humanInputs).some(i => i.state === "pending")) throw new Error("A human input awaits Ash-nazg classification. New commitments are suspended.");
+  }
+  stop(id: string, op: string): Workflow {
+    return this.store.change(id, op, w => {
+      if (!w) throw new Error("Workflow not found");
+      if (w.state === "closed") return w;
+      w.state = "stopped"; w.generation++; w.humanExecution = false;
+      for (const a of Object.values(w.actors)) if (a.sessionID) w.cancellations[a.sessionID] ??= "pending";
+      for (const d of Object.values(w.dispatches)) for (const sid of d.observedSessions ?? []) w.cancellations[sid] ??= "pending";
+      for (const m of Object.values(w.messages)) {
+        if (m.state === "pending") { m.state = "cancelled"; m.error = "human-stop"; }
+        else if (m.state === "sending") m.error = "stopped delivery requires native reconciliation";
+      }
+      for (const d of Object.values(w.dispatches)) {
+        if (d.state === "starting") d.state = "uncertain";
+        else if (d.state === "pending") d.state = "cancelled";
+      }
+      return w;
+    });
+  }
+  resume(id: string, source: string): Workflow {
+    return this.store.change(id, `resume:${source}`, w => {
+      if (!w || w.state !== "stopped") throw new Error("Only a human can explicitly resume a stopped workflow");
+      this.noPendingHuman(w);
+      if (Object.keys(w.background).length) throw new Error("Background work remains active or unconfirmed");
+      if (Object.values(w.cancellations).some(s => s !== "confirmed")) throw new Error("Cancellation remains unconfirmed");
+      if (Object.values(w.dispatches).some(d => d.state === "uncertain")) throw new Error("Reconcile uncertain dispatch before resume");
+      const history = this.store.events(id).map(e => JSON.parse(e.body) as Workflow);
+      if (!w.actors.gm!.sessionID && !this.provenUnstarted(w, w.actors.gm!, history)) throw new Error("Unbound Game Master is not proven unstarted; reconcile its native history before resume. Never replay an uncertain start.");
+      const pending = Object.values(w.assignments).filter(t => t.revision === revision(w) && t.state === "pending");
+      const recoverable = new Set(pending.filter(t => w.actors[t.actor]?.assignment === t.id && ["worker", "owner", "wizard"].includes(w.actors[t.actor]!.role) && this.provenUnstarted(w, w.actors[t.actor]!, history)).map(t => t.id));
+      // A child's original parent may itself need creation. Queue behind that
+      // exact parent only; an ineligible/missing ancestor cannot be swapped out.
+      for (let size = -1; size !== recoverable.size;) {
+        size = recoverable.size;
+        for (const t of pending) if (recoverable.has(t.id)) {
+          let parent = w.actors[t.owner]; const seen = new Set([t.actor]);
+          while (parent && !seen.has(parent.id)) {
+            seen.add(parent.id);
+            if (parent.assignment) {
+              const outcome = w.assignments[parent.assignment];
+              if (!outcome || outcome.revision !== revision(w) || !["pending", "running"].includes(outcome.state) || (!parent.sessionID && !recoverable.has(outcome.id))) break;
+            } else if (!["gm", "ash"].includes(parent.id)) break;
+            if (parent.id === "ash") { parent = undefined; break; }
+            parent = w.actors[parent.parent];
+          }
+          if (parent || !seen.has("ash")) recoverable.delete(t.id);
+        }
+      }
+      w.state = "active"; w.cancellations = {};
+      const text = "Human authorized resume. Reconcile artifacts and assignments before new work. Use rings.continue for safe pending dispatches belonging to your registered parent identity.";
+      if (w.actors.gm!.sessionID) this.send(w, "ash", "gm", "resume", text, source);
+      else this.dispatch(w, "gm", "ash", text + " First create current plan reviews.", `resume:${source}`);
+      for (const t of pending) {
+        if (!recoverable.has(t.id)) {
+          t.state = "blocked"; t.changedAtSequence = w.sequence + 1;
+          this.send(w, "engine", "gm", "resume-blocked", `Assignment ${t.id} was not recreated: its actor/registered parent is not proven unstarted and eligible. Inspect native history and reconcile explicitly; never replay a possibly admitted start.`, `resume-blocked:${source}:${t.id}`);
+          continue;
+        }
+        const ordinal = Object.values(w.dispatches).filter(d => d.actor === t.actor).length + 1;
+        this.dispatch(w, t.actor, t.owner, this.assignmentPrompt(w, t), `resume:${source}:${t.id}:${ordinal}`);
+        this.send(w, "engine", t.owner, "parent-continuation", `Human authorized recovery of proven-unstarted assignment ${t.id}, actor ${t.actor}. Invoke rings.continue from this registered parent to admit its fresh pending dispatch through native permissions.`, `resume-parent:${source}:${t.id}:${ordinal}`);
+      }
+      return w;
+    });
+  }
+  private provenUnstarted(w: Workflow, actor: Actor, history: Workflow[]): boolean {
+    const dispatches = Object.values(w.dispatches).filter(d => d.actor === actor.id);
+    if (actor.sessionID || !dispatches.length || dispatches.some(d => d.state !== "cancelled" || d.parent !== actor.parent)) return false;
+    if (actor.assignment && w.assignments[actor.assignment]?.owner !== actor.parent) return false;
+    const cancelled = new Set<string>();
+    for (let i = 0; i < history.length; i++) {
+      const snapshot = history[i]!; const previous = history[i - 1]; const observed = snapshot.actors[actor.id];
+      if (observed && (observed.sessionID || observed.parent !== actor.parent)) return false;
+      if (Object.values(snapshot.evidence).some(e => e.reporter === actor.id) || Object.values(snapshot.lateReports ?? {}).some(r => r.reporter === actor.id)) return false;
+      for (const d of Object.values(snapshot.dispatches).filter(d => d.actor === actor.id)) {
+        if (!["pending", "cancelled"].includes(d.state) || d.parent !== actor.parent || d.sessionID || d.observedSessions?.length || snapshot.background[`native-admission:${d.id}`]) return false;
+        // Cancelled alone is not proof: it must be the durable pending -> Stop
+        // transition, with no admission/observation anywhere in that history.
+        if (d.state === "cancelled" && previous?.state === "active" && snapshot.state === "stopped" && snapshot.generation === previous.generation + 1 && previous.dispatches[d.id]?.state === "pending") cancelled.add(d.id);
+      }
+    }
+    return dispatches.every(d => cancelled.has(d.id));
+  }
+  expire(id: string): Workflow {
+    return this.store.change(id, `expiry:${this.now()}`, w => {
+      if (!w) throw new Error("Workflow not found");
+      if (w.state === "closed") return w;
+      for (const r of Object.values(w.reviews)) if (r.state === "pending" && r.due <= this.now()) {
+        r.state = r.notifiedAt === undefined ? "unavailable" : "missing"; r.missingReason = r.notifiedAt === undefined ? "notification-unconfirmed" : "response-missing";
+        if (w.state === "active") this.send(w, "engine", "gm", "missing-review", `Review ${r.id}: ${r.state} (${r.missingReason}). This is not agreement.`, `${r.id}:expiry:${r.due}:${r.state}`);
+      }
+      for (const c of Object.values(w.concerns)) if (!c.acknowledged && ((c.notificationDue !== undefined && c.notificationDue <= this.now()) || (c.responseDue !== undefined && c.responseDue <= this.now()))) {
+        delete c.responseDue; delete c.notificationDue; c.missingReason = c.notifiedAt === undefined ? "notification-unconfirmed" : "response-missing";
+        if (w.state === "active") this.send(w, "engine", "gm", "concern-window-ended", `Concern ${c.id}, proposal ${c.dispositionVersion}: its response window ended without acknowledgement (${c.missingReason}). This is not agreement. Report the unacknowledged disposition if accepting.`, c.id + ":proposal:" + c.dispositionVersion + ":response-expiry:" + w.sequence);
+      }
+      return w;
+    });
+  }
+  private checkEvidence(w: Workflow, ids: string[], assignment?: string): void {
+    if (!ids.length) throw new Error("Acceptance requires passing evidence for the current revision. Select at least one current passing evidence ID.");
+    const invalid = ids.filter(id => !w.evidence[id] || w.evidence[id]!.revision !== revision(w) || w.evidence[id]!.result !== "pass" || (assignment !== undefined && ((!!w.evidence[id]!.retainedFrom && w.evidence[id]!.applicability?.assignment !== assignment) || w.evidence[id]!.sequence <= (w.assignments[assignment]?.reworkedAtSequence ?? 0))));
+    if (invalid.length) throw new Error(`Acceptance requires passing evidence for the current revision. Invalid selected evidence: ${invalid.map(id => `${id} (${w.evidence[id]?.result ?? "missing"}, revision ${w.evidence[id]?.revision ?? "missing"})`).join(", ")}. Preserve baseline failures in the store and report text, but select only current passing evidence IDs for acceptance. No artifact path or identity format change can repair a failed selection.`);
+  }
+  accept(id: string, session: string, op: string, artifact: string, evidenceIDs: string[], summary: string): Workflow {
+    return this.edit(id, session, op, ["game-master"], w => {
+      this.noPendingHuman(w); this.checkEvidence(w, evidenceIDs); required(summary, "Acceptance summary");
+      if (!evidenceIDs.some(id => w.evidence[id]!.identity === artifact)) throw new Error(`No integrated evidence has identity ${JSON.stringify(artifact)}. Record rings.evidence with identity exactly equal to this artifact revision key, then call rings.accept with the same artifact key. Other supporting evidence IDs can refer to component artifacts. Do not guess a different format.`);
+      if (Object.keys(w.background).length) throw new Error("Background work remains active or unconfirmed");
+      if (Object.values(w.cancellations).some(s => s !== "confirmed")) throw new Error("Cancellation remains unconfirmed");
+      if (Object.values(w.dispatches).some(d => ["pending", "starting", "uncertain"].includes(d.state))) throw new Error("Native dispatch remains pending or uncertain");
+      if (Object.values(w.assignments).some(a => a.revision === revision(w) && a.state !== "accepted")) throw new Error("Outcomes remain unaccepted");
+      if (Object.values(w.concerns).some(c => c.disposition === "unresolved")) throw new Error("A concern lacks an explicit disposition");
+      this.planOpportunities(w);
+      if (Object.values(w.reviews).some(r => r.revision === revision(w) && (r.state === "pending" || (["missing", "unavailable"].includes(r.state) && !r.missingReason)))) throw new Error("A current review opportunity remains unclassified; record a response or bounded missing participation");
+      for (const p of perspectives) {
+        const r = Object.values(w.reviews).find(r => r.perspective === p && r.milestone === "acceptance" && r.artifact === artifact && r.revision === revision(w));
+        if (!r || !["answered", "missing", "unavailable"].includes(r.state)) throw new Error(`Acceptance review opportunity remains open for ${p}`);
+      }
+      if (Object.values(w.concerns).some(c => !c.acknowledged && c.notifiedAt === undefined && !c.missingReason)) throw new Error("A concern author still has an open response opportunity: disposition notification is unconfirmed");
+      if (Object.values(w.concerns).some(c => !c.acknowledged && c.responseDue !== undefined)) throw new Error("A concern author still has an open response opportunity. Await the response or its bounded window. Approval is not required.");
+      const lastMutation = Math.max(0, ...Object.values(w.assignments).filter(a => a.revision === revision(w)).map(a => a.changedAtSequence ?? 0));
+      if (!evidenceIDs.some(id => { const e = w.evidence[id]!; return e.identity === artifact && !e.retainedFrom && e.sequence > lastMutation; })) throw new Error("Final integrated evidence must be a fresh original current observation after the last assignment mutation/acceptance, never carried evidence");
+      if (Object.values(w.messages).some(m => m.state === "sending")) throw new Error("Outbound delivery remains sending; reconcile before acceptance");
+      if (Object.values(w.messages).some(m => m.state === "pending" && w.actors[m.to]?.sessionID && w.cancellations[w.actors[m.to]!.sessionID!] !== undefined)) throw new Error("Pending outbound delivery targets a cancellation obligation; reconcile before acceptance");
+      const cancelledAtClose = Object.values(w.messages).filter(m => m.state === "pending" && m.kind !== "acceptance");
+      for (const m of cancelledAtClose) { m.state = "cancelled"; m.error = "cancelled-at-close"; }
+      w.acceptedArtifact = artifact;
+      this.send(w, "gm", "ash", "acceptance", JSON.stringify({ summary, artifact, evidence: evidenceIDs, cancelledAtClose: cancelledAtClose.map(m => ({ id: m.id, from: m.from, to: m.to, kind: m.kind, reason: m.error })), missingReviews: Object.values(w.reviews).filter(r => r.revision === revision(w) && r.state === "missing"), unavailableReviews: Object.values(w.reviews).filter(r => r.revision === revision(w) && r.state === "unavailable"), tradeoffs: Object.values(w.concerns).filter(c => c.disposition === "tradeoff"), unacknowledged: Object.values(w.concerns).filter(c => !c.acknowledged) }), op);
+      w.state = "closed";
+    });
+  }
+  bind(id: string, dispatchID: string, sessionID: string): Workflow {
+    return this.store.change(id, `bind:${dispatchID}:${sessionID}`, w => {
+      if (!w) throw new Error("Workflow not found"); const d = w.dispatches[dispatchID]; if (!d) throw new Error("Dispatch not found");
+      if (w.state !== "active" || d.generation !== w.generation || d.revision !== revision(w) || !["pending", "starting", "started"].includes(d.state)) throw new Error("Dispatch was cancelled, uncertain, failed or superseded; reconcile native observations explicitly");
+      const actor = w.actors[d.actor]!;
+      if ((actor.sessionID && actor.sessionID !== sessionID) || (d.sessionID && d.sessionID !== sessionID)) throw new Error("Actor already has a different session");
+      actor.sessionID = sessionID; d.sessionID = sessionID; d.observedSessions = [...new Set([...(d.observedSessions ?? []), sessionID])];
+      if (actor.assignment) {
+        const task = w.assignments[actor.assignment]!;
+        if (!["pending", "running"].includes(task.state)) throw new Error("Only a pending/running assignment may bind a native session");
+        task.state = "running"; task.changedAtSequence = w.sequence + 1;
+      }
+      return w;
+    });
+  }
+  transitionDispatch(id: string, dispatchID: string, state: Dispatch["state"], error?: string): Workflow {
+    return this.store.change(id, `dispatch:${dispatchID}:${state}`, w => {
+      if (!w) throw new Error("Workflow not found"); const d = w.dispatches[dispatchID]!;
+      if (!d) throw new Error("Dispatch not found");
+      if (state === "starting") {
+        this.commitment(w, w.actors[d.actor]!);
+        if (w.actors[d.actor]?.sessionID || Object.values(w.dispatches).some(other => other.id !== d.id && other.actor === d.actor && ["starting", "uncertain"].includes(other.state))) throw new Error("Actor already has a bound or outstanding native creation");
+        if (d.state !== "pending") throw new Error("Only a pending native dispatch may start");
+      }
+      if (w.state !== "active" || d.generation !== w.generation || d.revision !== revision(w)) {
+        // A superseded callback cannot establish that a possibly-started task
+        // never existed. Known admission failures may be explicitly failed.
+        d.state = state === "failed" ? "failed" : (d.state === "uncertain" || d.state === "starting" || state === "uncertain" || state === "started") ? "uncertain" : "cancelled";
+        d.error = error; return w;
+      }
+      if (state === "pending" && d.state !== "pending") throw new Error("A native creation cannot return to pending; reconcile its outcome explicitly");
+      if (state === "cancelled" && ["starting", "started"].includes(d.state)) { state = "uncertain"; error = error ?? "Cancellation requested after possible native admission; confirm termination explicitly"; }
+      if (["cancelled", "failed"].includes(d.state) && state === "started") { state = "uncertain"; error = error ?? "Late native completion contradicts a terminal dispatch record"; }
+      if (d.state === "uncertain" && !["uncertain", "failed"].includes(state)) throw new Error("Uncertain dispatch requires explicit native reconciliation");
+      if (state === "started" && !d.sessionID) { state = "uncertain"; error = error ?? "Native completion did not establish a child session identity"; }
+      d.state = state; d.error = error;
+      if (state === "failed" || state === "uncertain") {
+        const actor = w.actors[d.actor]!;
+        if (actor.assignment && !["accepted", "stale"].includes(w.assignments[actor.assignment]!.state)) { w.assignments[actor.assignment]!.state = "blocked"; w.assignments[actor.assignment]!.changedAtSequence = w.sequence + 1; }
+        if (state === "failed") for (const r of Object.values(w.reviews)) if (r.perspective === actor.id && r.revision === revision(w) && r.state === "pending" && r.notifiedAt === undefined) { r.state = "unavailable"; r.missingReason = `notification-failed: ${error ?? "native admission failed"}`; }
+        this.send(w, "engine", d.parent, "dispatch-failure", `${d.id}: ${state}. ${error ?? "Inspect native state before retrying"}`, `${d.id}:${state}`);
+      }
+      return w;
+    });
+  }
+}

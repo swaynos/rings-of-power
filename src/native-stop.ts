@@ -42,7 +42,7 @@ export function setupNativeStop(ctx: Plugin.Context, now = Date.now) {
           return false;
         }
         const session = ctx.data.session.get(route.sessionID);
-        if (!session || (session.agent !== "ash-nazg" && !session.metadata?.ringsControl)
+        if (!session || (session.agent !== "ash-nazg" && !session.metadata?.rings)
           || ctx.data.session.status(session.id) !== "idle"
           || !hasRunningDescendant(session.id, ctx.data.session.list(), (id) => ctx.data.session.status(id))) {
           confirmation = undefined;

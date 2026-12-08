@@ -1,59 +1,26 @@
-# Wizards and disputes
+# Concerns and disputes
 
-This walkthrough uses the offline notes example from
-[work-hierarchy.md](work-hierarchy.md). It illustrates advisory disagreement,
-not a blocking policy.
+A concern names its author, protected property, disputed claim, evidence, affected revision, practical resolution, and reopening condition. Preserve the record after a disposition or objective correction. Invalidating a review does not silently remove its concern.
 
-## Scenario
+## Disposition and response
 
-The user wants offline notes with reliable synchronization after reconnection.
-An owner proposes a compatibility wrapper for V0.1 synchronization payloads.
+Permitted dispositions are `evidence`, `change`, `tradeoff`, and `superseded`. Each needs an explicit rationale from the Game Master. The author can acknowledge or challenge it. Only the author or Game Master can reopen it.
 
-Nenya identifies a concern:
+A notification deadline bounds delivery failure. A full response window starts only when native admission of the disposition is verified. If actual delivery is confirmed later, grant the full window unless the author already answered. Unconfirmed notification is not an elapsed response opportunity. A bounded, explicitly recorded notification failure can instead be reported as unavailable participation.
 
-| Item | Finding |
-|---|---|
-| Valuable property | Simple synchronization and understandable conflict recovery. |
-| Evidence | The wrapper duplicates parsing and introduces another state path. |
-| Consequence | Recovery becomes harder to reason about and test. |
-| Possible resolution | Find an active V0.1 caller, or remove the wrapper. |
+The scheduler records an unanswered admitted window as missing response. Neither unavailable notification nor missing response means agreement. Approval is not required, but an unresolved concern or unclassified response obligation blocks acceptance. Other participants can answer directly without gaining disposition or reopening authority.
 
-The owner thinks older clients might still need the wrapper.
-A fresh Wizard can investigate that disputed assumption.
+## Independent Wizard investigation
 
-## Investigation
+A Wizard needs a concrete unresolved concern and a response from **someone other than the concern author**. An author's self-response does not satisfy that gate. The engine verifies registered response identity; the responsible advocate's substantive response remains a process requirement, not proof of model honesty.
 
-The Wizard reads callers, schemas, tests, and relevant history.
-It can use native investigation tools and checks.
-Suppose it finds no active V0.1 consumer.
+Ask the actual advocate directly through the Game Master. Use the existing Ash-nazg session for the advocated approach. Do not commission a worker to impersonate the claimant or merely relay a reply.
 
-Its recommendation is to remove the wrapper.
-It explains the evidence and states that proof of an active V0.1 consumer would
-change the recommendation.
+Give the Wizard the disputed claim, existing responses, constraints, and source evidence. Use a fresh assignment-specific native session. Require findings, the actual observed result, limits, a recommendation, and evidence that would change it. A confirmed finding is not permission to repair a source that was assigned read-only.
 
-No tool is blocked. No human approval is required merely because agents disagree.
+Accept the investigation only with current passing evidence for the investigated claim. A passing counterexample check can refute the disputed claim; it does not establish that the underlying implementation passes its own requirements. Keep that distinction in the human report.
 
-## Revised evidence
+Do not invoke a Wizard for a quota, every test failure, or a value choice owned by the human. Bring material human choices back through the original Ash-nazg. No reviewer or Wizard gains a veto or grants new permissions.
 
-The owner can accept the recommendation and simplify the implementation.
-It can also investigate further.
 
-Suppose it finds an active mobile export fixture that needs V0.1 support.
-A new Wizard investigation can examine that evidence and recommend a smaller
-compatibility path. Record which earlier assumption was invalidated when
-commissioning follow-up work or reviews.
-
-Useful re-evaluation comes from a test result, a newly found caller, or a
-meaningful plan revision.
-
-## Human involvement
-
-Ask the human if the decision is a product tradeoff the agents cannot determine.
-For example, removing support for an active client may require the user's
-judgment. Do not ask the human to approve each routine implementation revision.
-
-Nenya, Vilya, and Narya can disagree. Their purposes differ.
-A Wizard adds independent investigation; it does not gain authority over
-permissions, file access, or user intent.
-
-See [coordination](coordination.md) for tools and reviewer lifetimes.
+Each disposition has a monotonically increasing proposal version. Notification references, response windows, and acknowledgements refer to that exact version. Reopening preserves the counter; a replacement disposition advances it. A stale receipt or reply cannot acknowledge or restart the clock of a newer proposal. The concern's original author, claim, and response history remain available.

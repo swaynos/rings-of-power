@@ -9,6 +9,7 @@ import assert from "node:assert/strict";
 import { isSupportedOpenCodeVersion } from "../src/plugin.js";
 
 const execute = promisify(execFile);
+const pluginPackage = resolve(process.env.RINGS_TEST_PACKAGE || ".");
 
 let modelRequests = 0;
 const observedRequests: Array<{ method: string | undefined; url: string | undefined }> = [];
@@ -66,7 +67,7 @@ for (const key of baselineKeys) {
 
 const isolatedConfig = JSON.stringify({
   $schema: "https://opencode.ai/config.json",
-  plugins: [resolve(".")],
+  plugins: [pluginPackage],
   update: "disable",
   websearch: false,
   snapshots: false,
@@ -122,11 +123,8 @@ async function api(method: string, path: string, data?: unknown): Promise<any> {
 let detectedVersion: string | undefined;
 function findDoctor(value: unknown): boolean {
   if (typeof value === "string") {
-    if (!value.includes("## Rings Doctor:") || !value.includes("`rings-of-power` 0.1.0") || !value.includes("### Profiles (")
-      || !value.includes("Catalog additions") || !value.includes("configuration check only")) {
-      return false;
-    }
-    const match = /- \*\*OpenCode:\*\* ([^\s(]+)/.exec(value);
+    if (!value.includes("## Rings Doctor:") || !value.includes("Release: 1.0.0") || !value.includes("Schema: 1 (current only)")) return false;
+    const match = /OpenCode: ([^\s]+)/.exec(value);
     if (!match || !isSupportedOpenCodeVersion(match[1]!)) return false;
     detectedVersion = match[1];
     return true;
@@ -158,6 +156,11 @@ try {
     await new Promise((done) => setTimeout(done, 100));
   }
   assert.equal(status?.state.status, "active", "Plugin did not become active");
+
+  const info = await api("get", "/api/info");
+  const cliVersion = (await execute("opencode", ["--version"], { cwd: directory, env, timeout: 10000 })).stdout.trim();
+  assert.equal(info.version, "2.4.5");
+  assert.match(cliVersion, /^(?:opencode\s+)?v?2\.4\.5$/);
 
   const providersResponse = await api("get", `/api/provider?${query}`);
   const providerList = (Array.isArray(providersResponse?.data) ? providersResponse.data : []) as Array<{ id: string }>;
@@ -200,6 +203,10 @@ try {
     session: session.id,
     plugin: status.state.status,
     opencode: detectedVersion,
+    serverVersion: info.version,
+    serverPID: info.pid,
+    cliVersion: "2.4.5",
+    pluginPackage,
     providers,
     modelRequests,
     isolatedService: true,

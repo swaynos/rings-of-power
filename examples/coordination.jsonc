@@ -1,11 +1,30 @@
+// These are explicit role selections. Verify model availability in your installation.
 {
   "$schema": "https://opencode.ai/config.json",
-  // Coordination is advisory and available with the base example.
-  // Optional model preferences. Replace these with models available to you.
+  "experimental": {
+    "subagent_depth": 3
+  },
   "agents": {
-    "ash-nazg": { "model": "openai/gpt-6.1-sol#max" },
-    "rings-owner": { "model": "openai/gpt-6.1-terra#high" },
-    "rings-worker": { "model": "openai/gpt-6-luna#max" },
-    "rings-wizard": { "model": "openai/gpt-6.1-sol#max" }
+    "rings-game-master": {
+      "model": "openai/gpt-6-luna#max"
+    },
+    "rings-worker": {
+      "model": "openai/gpt-6-luna#max"
+    },
+    "rings-owner": {
+      "model": "openai/gpt-6.1-terra#max"
+    },
+    "rings-wizard": {
+      "model": "openai/gpt-6.1-sol#high"
+    },
+    "rings-nenya": {
+      "model": "openai/gpt-6.1-sol#high"
+    },
+    "rings-vilya": {
+      "model": "openai/gpt-6.1-sol#high"
+    },
+    "rings-narya": {
+      "model": "openai/gpt-6.1-sol#high"
+    }
   }
 }

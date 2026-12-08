@@ -1,17 +1,16 @@
 {
   "name": "rings-of-power",
-  "version": "0.1.0",
+  "version": "1.0.0",
   "private": true,
   "type": "module",
-  "description": "Ash nazg: open-ended building and coordination for OpenCode >=2.3.0",
+  "description": "One Ash-nazg identity and a persistent Game Master council for OpenCode V2",
   "exports": {
     ".": "./dist/src/plugin.js",
-    "./tui": "./dist/src/tui.js"
+    "./tui": "./dist/src/tui.js",
+    "./rpc": "./dist/src/rpc.js"
   },
   "files": [
-    "dist/src/plugin.*",
-    "dist/src/tui.*",
-    "dist/src/native-stop.*",
+    "dist/src/**",
     "examples/opencode.jsonc",
     "examples/coordination.jsonc",
     "examples/scenarios",
@@ -35,16 +34,18 @@
     "pack:check": "npm pack --dry-run"
   },
   "peerDependencies": {
-    "@opencode/plugin": ">=2.3.0",
-    "@opencode/schema": ">=2.3.0",
-    "effect": "4.1.0"
+    "@opencode/plugin": "2.4.5",
+    "@opencode/schema": "2.4.5",
+    "effect": "4.1.0",
+    "@opencode/core": "2.4.5"
   },
   "devDependencies": {
-    "@opencode/plugin": "2.3.0",
-    "@opencode/schema": "2.3.0",
-    "@opencode/sdk": "2.3.0",
+    "@opencode/plugin": "2.4.5",
+    "@opencode/schema": "2.4.5",
+    "@opencode/sdk": "2.4.5",
     "@types/node": "24.10.1",
     "effect": "4.1.0",
-    "typescript": "5.9.3"
+    "typescript": "5.9.3",
+    "@opencode/core": "2.4.5"
   }
 }

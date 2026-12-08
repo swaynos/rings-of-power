@@ -1,105 +1,31 @@
-# Goals, sub-goals, and tasks
+# Work hierarchy
 
-The work hierarchy connects user intent to accountable outcomes and concrete
-assignments. This example expands the [README's definitions](../README.md#goals-sub-goals-and-tasks)
-and describes the intended architecture.
+Ash-nazg communicates with the human and advocates approaches. A separate persistent Game Master coordinates that same session and the other participants.
 
-## Goal
+Use a direct Game Master worker for a bounded repair or check. Several tool calls do not by themselves require an owner. Use an owner when several bounded assignments need integration.
 
-| Source | User objective |
-|---|---|
-| Explicit user goal | Make the notes app usable without an internet connection, with edits synchronized when connectivity returns. |
+The native tree is Ash-nazg → Game Master → owner → worker. Owners are the Seven; workers are the Nine. Reviewers and direct workers are children of the Game Master. Native depth three supports the owner tree. Raising `experimental.subagent_depth` from two to three affects all agents in that configuration. Do not flatten the tree to evade a limit.
 
-Ordinary plain-text prompts supply the goal directly; native `/goal` integration has not been established.
-Use `rings-owner` assignments via native `subagent` for independent outcomes. Their task structures
-and file lists can change as investigation proceeds.
+## Assignment authority and scope
 
-## Sub-goals
+An assignment states the outcome, boundaries, acceptance requirement, dependencies, and write paths. Dependencies must be current and accepted. An owner can delegate only while its assignment and owner ancestry are current and eligible. Stale, blocked, or accepted ownership does not grant new commitment authority.
 
-Each sub-goal has a Dwarven owner who retains context across tasks and verifies
-the complete outcome.
+Child write paths must fit the parent's declared scope. Paths must be explicit relative paths without traversal, globs, or repository-root declarations such as `.` and `./`. Unrelated active overlap is rejected. Darwin/Windows checks conservatively fold case and normalize Unicode NFC, while stored paths keep their spelling. Linux checks retain exact distinctions. Ancestor containment is allowed for valid delegation, not as an exemption for invalidated descendants with unconfirmed cancellation.
 
-| ID | Sub-goal | Acceptance criteria |
-|---|---|---|
-| S1 | Users can access and edit notes offline. | Previously synchronized notes remain available offline. Users can create, edit, and delete notes. Changes survive an application restart. |
-| S2 | Reconnection synchronizes changes without silently losing user work. | Pending changes synchronize after reconnection. Interrupted synchronization resumes safely. Conflicting edits remain recoverable and understandable. |
+Owners delegate implementation, handle repair, integrate results, and verify outcomes. A worker reports to its owner. The owner accepts the current reported assignment or requests eligible rework in the same confirmed actor session. A worker turn or message receipt does not complete an outcome. Delegated outcomes must be accepted before the owner outcome is accepted.
 
-## Tasks
+Create acceptance reviews only after all current outcomes are accepted. A new assignment or material-change milestone also stales earlier acceptance reviews. Rework reacquires write exclusion. It rejects accepted or stale work and unreconciled native creation. It requires new observations after the rework barrier and makes earlier acceptance reviews stale. Use a fresh artifact revision key for the next Three acceptance opportunities.
 
-Each assignment gives a builder from the Nine the context, actual user constraints,
-and completion criteria it needs.
-The table summarizes possible work. It is not an approval checklist.
-Independent assignments can start fresh. Rework can keep the same session.
+## Correction and integration
 
-| ID | Sub-goal | Task |
-|---|---|---|
-| T1 | S1 | Implement local storage for note content and synchronization metadata. |
-| T2 | S1 | Persist fetched notes locally and load them when the network is unavailable. |
-| T3 | S1 | Persist newly created notes locally before attempting a network request. |
-| T4 | S1 | Save edits locally and record changes awaiting synchronization. |
-| T5 | S1 | Record offline deletions so notes stay hidden and can later be removed remotely. |
-| T6 | S1 | Restore pending changes when the application restarts. |
-| T7 | S1 | Verify offline creation, editing, deletion, and restart recovery. |
-| T8 | S2 | Agree on the synchronization contract with the S1 owner: note identity, revisions, and deletion records. |
-| T9 | S2 | Prevent retried note creation from producing server-side duplicates. |
-| T10 | S2 | Upload pending local changes when connectivity returns. |
-| T11 | S2 | Fetch remote changes without overwriting unsynchronized local edits. |
-| T12 | S2 | Detect conflicting edits using the agreed revision contract. |
-| T13 | S2 | Let users inspect conflicting versions and retain either version. |
-| T14 | S2 | Show pending, synchronized, and conflicted states in the interface. |
-| T15 | S2 | Resume interrupted synchronization without dropping changes or incorrectly replaying completed operations. |
-| T16 | S2 | Verify synchronization across devices, conflicting edits, deletions, and interrupted requests. |
+Only immediately previous current, nonstale, explicitly unaffected assignments can be retained after a bounded human correction. Invalidation propagates through owner descendants and dependent outcomes. Historical stale work stays historical. Retained evidence records assignment applicability and original provenance; it is not a new experiment.
 
-## Ownership and completion
+After assignment acceptance, perform a fresh original integrated check. Final acceptance cannot reuse a carried clone or an integrated observation recorded before the latest assignment mutation.
 
-Task numbers identify assignments, not execution order.
-The owners coordinate dependencies and establish the shared synchronization
-contract before builders implement behavior that depends on it.
+Escalate cross-owner dependencies, material scope changes, failed assumptions, and unresolved concerns. The Game Master need not approve each routine action within an owner's valid scope. Pending original human classification nevertheless suspends all new commitments.
 
-If every S1 task passes but startup still requires a network request, the sub-goal
-remains incomplete. Its owner commissions the missing work and verifies the outcome.
-The S2 owner has the same responsibility when integration reveals synchronization
-gaps.
+## Native access is separate
 
-The task list is a starting point, not a prediction of everything the work will
-require. Owners revise it as they learn.
-The One Ring coordinates their outcomes and establishes whether the combined
-result satisfies the user's goal.
+Declared paths are lexical coordination exclusions, not filesystem permissions. Symlink aliases and other nonlexical filesystem aliases are outside this guarantee. Use worktrees for stronger edit isolation. Native child profiles remain effective. Explicit ancestor session policies cap delegation; ancestor role profiles are local. For example, Ash's profile denial of a direct action does not itself prohibit an independently permitted Game Master action. Use an explicit session cap when the restriction must apply through delegation.
 
-### Evidence before completion
-
-Before claiming a requirement is met, ask:
-
-> Could this check pass while the required behavior still fails?
-
-If yes, inspect the missing behavior or report it as unverified.
-Use relevant existing evidence for the current integrated code.
-Do not repeat a sufficient check merely because another agent ran it.
-
-- A worker reports each check command, its pass-fail result, what each check exercised, and any required behavior that remains unverified.
-- An owner compares worker evidence with the assigned outcome and requests a check when concrete command results are missing.
-- Ash nazg compares the evidence with the user's goal, including during direct work.
-
-For example, the [outbox starter](../examples/scenarios/outbox/PROJECT.md) passes its successful-send test.
-That test does not exercise a failed send.
-The partial-acknowledgement test exposes lost edits in the same implementation.
-The passing result is correct, but it does not establish retention after a failure.
-
-Distinguish three findings in ordinary language:
-
-| Finding | Example |
-|---|---|
-| Relevant check passed | After send 2 failed, edits 2 and 3 remained. A retry sent both edits. |
-| Relevant check failed | After send 2 failed, the queue lost edits 2 and 3. |
-| Evidence is insufficient | Successful delivery passed. Retention after a failed send remains unverified. |
-
-These examples are not required report fields.
-Missing evidence does not prove a defect.
-An observed defect needs repair when repair is part of the assignment.
-After repair, repeat the affected check.
-If a relevant check cannot run within the user's permissions, report that limit.
-Do not expand the user's requirements to investigate unrelated failure conditions.
-
-This guidance adds no tool, approval gate, automatic evaluator, or new reviewer duty.
-Instructions cannot guarantee correct model judgment.
-The [evidence exercise](scenarios.md#scenario-4-check-whether-evidence-supports-a-claim) separates instruction delivery from real-model evaluation.
+Keep native permission and depth checks in force. An ownership record or successful model request is not permission to bypass them.

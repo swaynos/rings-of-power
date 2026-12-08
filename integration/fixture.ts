@@ -42,11 +42,12 @@ export async function fixture(fetch: (body: any, request: Request) => Promise<Re
     await writeFile(join(directory, "invoice.test.mjs"), checks);
     await writeFile(join(directory, "user-notes.txt"), "Keep this user work.\n");
   }
+  await writeFile(join(directory, "user-notes.txt"), "Keep this user work.\n");
   const modelIds = ["fixture", "ash-nazg", "build", "general", ...roleAgents];
   const host = OpenCode.create<never>({
-    app: { version: "2.3.0" }, database: { path: join(root, "opencode.db") },
+    app: { version: "2.4.5" }, database: { path: join(root, "opencode.db") },
     config: { directory: config, project: false, claude: false, content: JSON.stringify({
-      experimental: { subagent_depth: options.subagentDepth ?? 2 },
+      experimental: { subagent_depth: options.subagentDepth ?? 3 },
       providers: { fixture: {
         package: "@opencode/ai/providers/openai-compatible/responses",
         settings: { baseURL: "http://fixture.invalid/v1", apiKey: "local-fixture", transport: "http" },
@@ -62,7 +63,7 @@ export async function fixture(fetch: (body: any, request: Request) => Promise<Re
     }) },
     models: { fetch: false, snapshot: false }, fs: { filewatcher: false, fff: false },
     plugins: [
-      buildPlugin(),
+      buildPlugin({ statePath: join(root, "council.sqlite") }),
       Plugin.define({ id: "test-no-auxiliary-inference",
         effect: (ctx) => ctx.session.hook("title", (event) => Effect.sync(() => { event.result = "Fixture"; })).pipe(Effect.asVoid) }),
       ...options.plugins ?? [],

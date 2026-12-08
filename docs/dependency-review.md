@@ -1,56 +1,17 @@
-# Dependency review
+# Dependency boundaries
 
-This is a development review, not a security approval.
-No dependency version was changed by this review.
+The candidate pins OpenCode plugin, schema, and SDK development packages to **2.4.5**, with Effect **4.1.0**. OpenCode 2.4.5 is the tested native contract. The broad V2 version check is not a guarantee for future releases.
 
-## Observed tree
+The permission adapter also uses an installed OpenCode internal permission-policy export. Its path, ABI, ordered matching, hard-deny behavior, and hooks need revalidation on an upgrade. Do not infer compatibility from the public plugin interface or a later version number alone.
 
-The checked lockfile pins the OpenCode contract to `2.3.0` and Effect to `4.1.0`.
-A prior development audit (`npm audit --json`) reported 25 moderate and 6 high
-affected packages. These are historical observations, not a fresh audit.
-These counts include propagated dependency findings; they are not 31 distinct
-root vulnerabilities.
+The coordination store uses built-in Node SQLite. Build tooling declares Node >=24. The upstream OpenTUI dependency declares Node >=26.4 and produces an engine warning on the Node 24 runner. Installed native terminal behavior and the build runner are separate validation boundaries.
 
-The directly reported advisory roots were:
+Native OpenCode owns model connections and credentials. Rings does not create a new network listener or credential store. The TUI uses the connected native client and a location-scoped council RPC. Stores and traces can still contain sensitive objectives and evidence; restrict access and redact them before sharing.
 
-| Package in this tree | Advisory | Reported issue |
-|---|---|---|
-| `gitlab-ai-provider`'s nested `zod@3.25.76` | [GHSA-mrhx-c7xc-m3w5](https://github.com/advisories/GHSA-mrhx-c7xc-m3w5) | Memory exhaustion while validating oversized constrained collections |
-| `glob@13.0.5` and nested `glob@10.5.0` | [GHSA-3g3m-2fjr-6pw4](https://github.com/advisories/GHSA-3g3m-2fjr-6pw4) | Traversal continuing after an abort or timeout |
-| `minimatch@10.2.5` and nested `minimatch@9.0.9` | [GHSA-g3hv-75wg-m249](https://github.com/advisories/GHSA-g3hv-75wg-m249) | Denial of service through glob-pattern amplification |
+## Known audit findings
 
-The six high package entries propagate from the nested Zod finding through
-`gitlab-ai-provider`, OpenCode core, server, simulation, and SDK.
-The separate top-level `zod@4.6.7` does not remove that nested version.
+The recorded Proteus audit reports **27 upstream findings: 13 moderate, 6 high, and 8 critical**. This is not a clean audit. Several package findings reflect transitive propagation. Cross-spawn advisories concern Windows command execution; the observed host is macOS. Other findings remain relevant to upstream package and provider functionality. These qualifications are not proof of non-exploitability.
 
-## Exposure and limits
+No complete automatic fix for the pinned OpenCode dependency set was reported by npm. Do not apply a broad dependency update without checking the native contract. Passing process tests do not clear an upstream advisory or the Node engine warning.
 
-Rings uses Effect schemas, not Zod, for its own contracts.
-The earlier live sample used the OpenAI Responses route, not GitLab.
-This narrows the exercised paths; it does not prove the whole host unaffected.
-OpenCode utilities also include package-install and filesystem traversal paths.
-
-The plugin package ships no bundled OpenCode host. It uses host-supplied peer
-dependencies. The SDK is a development dependency.
-An audit that omits development dependencies does not certify the running
-OpenCode host or erase these development risks.
-
-The OpenTUI dependency also declares a newer Node engine than the Node 24 test
-environment. The tested non-TUI SDK paths pass. TUI compatibility under that
-environment is not established.
-
-## Release action
-
-Before release:
-
-1. Recheck the lockfile against current advisories.
-2. Confirm reachable paths in the intended host and deployment.
-3. Select a compatible upstream fix or record explicit risk acceptance.
-4. Re-run the current package, workflow, and stop tests after any dependency
-   change.
-
-Do not run an automatic upgrade across the pinned host contract.
-Do not force a major Zod override into the GitLab provider without compatibility
-evidence.
-
-The dependency release gate remains open.
+Keep the exact audit and runtime validation evidence in `implementation-status.md`. Recheck dependencies and installed bytes for the final candidate. A content SHA identifies packaged bytes; it does not establish that those dependencies are safe or that a healthy service loaded a fresh ESM module graph.

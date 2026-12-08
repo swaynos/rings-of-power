@@ -1,34 +1,37 @@
-# V2 tooling decisions
+# Typed tools and recovery interfaces
 
-Rings is a thin native Effect server plugin built on OpenCode's public session,
-tool, command, and permission APIs. No sidecar daemon, custom filesystem layer,
-or OpenCode fork is used.
+State-changing tools use the `rings` namespace. Identity and role checks derive from the calling native session, not an actor name supplied by the model. The source definitions are in `src/plugin.ts`, `src/engine.ts`, and `src/schema.ts`.
 
-## Decisions
+- `start`: create one workflow from original human input in the original Ash-nazg session.
+- `status`: read current coordination records without dispatch or resume.
+- `human_input`: classify a pending original source as conversation or correction. Corrections name affected assignments, or `[*]` for conservative invalidation.
+- `continue`: admit safe pending dispatches owned by this registered parent in an active workflow. It never clears Stop or retries an uncertain start.
+- `plan`: create all Three opportunities for plan, material change, or integrated acceptance. Existing current plan opportunities are required before other milestones. Acceptance opportunities require all current outcomes to be accepted; a change milestone stales previous acceptance reviews.
+- `message`: send an attributed internal message within role routing and commitment gates.
+- `assign`: declare an owner, worker, or Wizard outcome, current accepted dependencies, and relative write paths. A new assignment stales previous acceptance reviews.
+- `evidence`: record an observed check, artifact identity, result, exercised behavior, and limits. It is actor-reported evidence, not independent acceptance.
+- `result`: report a running or blocked assignment. It does not accept the outcome. Keep failing baselines in records and report text, but select current passing IDs for acceptance. Ineligible or late reports are separate historical observations.
+- `accept_assignment`: accept an owned current reported outcome with passing applicable evidence. After rework, observations must be newer than its rework barrier.
+- `rework`: request repair of owned current reported or blocked work in its confirmed actor session. It checks owner ancestry and write exclusion, rejects unreconciled dispatch, clears the selected proof, and invalidates prior acceptance reviews.
+- `review_result`: answer this perspective's current opportunity. A supported endorsement or scoped no-concern response is valid.
+- `concern_response`: give a direct response. Only the author or Game Master can reopen a concern.
+- `disposition`: record a reasoned decision and notify the author. It does not grant new permissions.
+- `accept`: close the integrated result only after fresh original integrated evidence, accepted outcomes, current Three opportunities, disposed concerns, and native quiescence.
 
-- Keep full Build parity: native file, shell, and subagent tools stay untouched.
-- Let OpenCode sessions own history, outcomes, `parentID` links, and usage metrics.
-- Use native `subagent` for fresh `rings-worker` tasks, durable `rings-owner`
-  sub-goals (`subagent_depth >= 2`), `sessionID` rework, and fresh `rings-wizard`
-  dispute investigations.
-- Keep reviews advisory: `tools.rings.review` reuses Nenya, Vilya, and Narya
-  sessions per controller without blocking native tools.
-- Propagate Stop to owned descendants and prevent child completion from waking a
-  stopped parent.
+Use one exact artifact revision key across acceptance reviews, integrated evidence identity, and final acceptance. Rework, a new assignment, or a material change needs fresh acceptance opportunities under a new key; repeating the invalidated key is an explicit error, not a request to guess a hash format. The required fresh integrated observation must follow the latest assignment mutation, including acceptance.
 
-See [differences from Build](limitations.md) for exact retained controls.
+Managed participants do not invoke the native subagent tool directly. The adapter records intent and uses the installed native executor. Native permission and depth checks still apply. No model-facing reconciliation or optional-review legacy tool is registered.
 
-## Evidence
+## Internal records
 
-Run `npm run verify` to execute TypeScript checks, unit tests, embedded SDK
-integration tests against a local scripted provider, and package checks. Use
-[scenarios](scenarios.md) for real-model comparisons against native Build.
+`Evidence.sequence` records the original observation point. `Assignment.reworkedAtSequence` fences earlier observations after explicit rework. A derived retained record has `retainedFrom` and `applicability` identifying the human correction and assignment. It preserves the original observation sequence and is not fresh integrated proof.
 
-## V2 references
+`Dispatch.observedSessions` records native discoveries even when binding or cancellation is incomplete. Unknown creation remains uncertain. `lateReports` stores historical reports separately from accepted projections.
 
-- [Plugin architecture](https://opencode.ai/docs/build/plugins/)
-- [Effect plugins](https://opencode.ai/docs/build/plugins/effect/)
-- [Server hooks and permissions](https://opencode.ai/docs/build/plugins/server/)
-- [Native tools and subagents](https://opencode.ai/docs/tools/)
-- [Permission rules](https://opencode.ai/docs/permissions/)
-- [Embedded SDK](https://opencode.ai/docs/build/sdk/)
+`Envelope.contentHash` is required. Shared `envelopeContentHash()` hashes the immutable fields: ID, native ID, sender, recipient, kind, text, revision, generation, and reference. State and error updates do not change that hash. Changing payload under a stable native ID is rejected. Old unhashed development records are unsupported, not migrated.
+
+Internal `Engine.markNotified(id, op, reference)` starts the response window only after verified native admission. Review/disposition prompts carry that reference; GM expiry and coordination notices do not masquerade as author notification. Scheduler expiry checks review deadlines and concern notification/response deadlines.
+
+## Human recovery commands
+
+Current candidate source registers `/rings-stop`, `/rings-correct <text>`, `/rings-resume`, and human-only `/rings-reconcile` with JSON fields `dispatch`, `session`, and action `attach` or `terminate`. Reconciliation requires a stopped workflow and verified native evidence; it does not resume work. Final-candidate recovery validation remains required. See `operator-guide.md` for the current source-backed syntax and limits.
