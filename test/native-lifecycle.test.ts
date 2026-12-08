@@ -734,3 +734,82 @@ test("receipt recovery forwards an old disposition reference unchanged and canno
     assert.equal(f.calls.creates, 0);
   }));
 });
+
+
+test("concern evidence guidance survives projection; citations still fail atomically and real stored IDs succeed", async () => {
+  const f = harness();
+  f.engine.bind(f.id, f.d.id, "ses_child"); f.engine.transitionDispatch(f.id, f.d.id, "started");
+  f.engine.plan(f.id, "ses_child", "plan-evidence-contract", "plan", "source-v1", "Inspect the source and report actual concerns");
+  const d = Object.values(f.store.get(f.id)!.dispatches).find(d => d.actor === "nenya")!;
+  f.engine.bind(f.id, d.id, "ses_nenya"); f.engine.transitionDispatch(f.id, d.id, "started");
+  f.sessions.ses_nenya = { id: "ses_nenya", agent: "rings-nenya", location: { directory: "/fixture" }, metadata: {}, time: {} };
+  await f.run(() => Effect.gen(function* () {
+    const findEvidence = (value: any): any => {
+      if (!value || typeof value !== "object") return undefined;
+      if (value.properties?.evidence) return value.properties.evidence;
+      for (const child of Object.values(value)) { const found = findEvidence(child); if (found) return found; }
+    };
+    for (const codemode of [false, true]) {
+      const field = findEvidence(NativeToolRuntime.definition(f.tools.review_result, codemode).inputSchema);
+      assert.equal(field.type, "array"); assert.equal(field.items.type, "string");
+      assert.match(field.description, /existing evidence IDs.*rings\.evidence/i);
+      assert.match(field.description, /not file paths, line citations, or invented IDs/i);
+      assert.match(field.description, /source citations.*response\/claim/i);
+      assert.match(field.description, /perform and record the actual check.*existing permissions/i);
+      assert.match(field.description, /do not coerce.*auto-empty.*suppress true concerns/i);
+    }
+    const review = Object.values(f.store.get(f.id)!.reviews).find(r => r.perspective === "nenya")!;
+    const concern = { property: "correctness", claim: "The source claim exceeds the observation", evidence: ["source.md:1-3"], resolution: "Narrow the claim or verify it", reopen: "New observations" };
+    const input = { review: review.id, response: "Inspected source.md:1-3; a material concern", concern };
+    const parsed = yield* Effect.promise(async () => f.tools.review_result.input["~standard"].validate(input));
+    assert.deepEqual(parsed, { value: input }, "annotation neither rewrites citations nor changes the input shape");
+    const invalidType = yield* Effect.promise(async () => f.tools.review_result.input["~standard"].validate({ ...input, concern: { ...concern, evidence: "source.md:1-3" } }));
+    assert.ok(invalidType.issues?.length, "array contract is not coerced");
+    const caller = { ...f.caller, sessionID: "ses_nenya", agent: "rings-nenya" };
+    const before = f.store.get(f.id)!; const events = f.store.events(f.id).length;
+    const rejected = yield* f.tools.review_result.execute(input, { ...caller, id: "call_bad_evidence" }).pipe(Effect.exit);
+    assert.ok(Exit.isFailure(rejected)); assert.match(String(Cause.squash(rejected.cause)), /Unknown concern evidence source\.md:1-3/);
+    assert.deepEqual(f.store.get(f.id), before); assert.equal(f.store.events(f.id).length, events);
+    const receipt = yield* f.tools.evidence.execute({ artifact: "source.md", identity: "source-v1", method: "Direct source inspection", result: "pass", behavior: "Observed the claim and its bounded supporting observation", limits: "Source snapshot only" }, { ...caller, id: "call_actual_check" });
+    const evidenceID = JSON.parse(receipt.content).evidenceID;
+    assert.ok(f.store.get(f.id)!.evidence[evidenceID]);
+    yield* f.tools.review_result.execute({ ...input, concern: { ...concern, evidence: [evidenceID] } }, { ...caller, id: "call_valid_evidence" });
+    const current = f.store.get(f.id)!; const stored = current.concerns[current.reviews[review.id]!.concern!]!;
+    assert.deepEqual(stored.evidence, [evidenceID]); assert.equal(stored.disposition, "unresolved");
+    assert.equal(Object.keys(current.reviews).length, 3, "all Three plan opportunities survive the input correction");
+  }));
+});
+
+test("reporting installs a prospective notice while reported/accepted authority and human denials stay fenced", async () => {
+  const f = assigned("wizard");
+  f.engine.bind(f.id, f.d.id, "ses_child"); f.engine.transitionDispatch(f.id, f.d.id, "started");
+  f.sessions.ses_assigned = { id: "ses_assigned", agent: "rings-wizard", location: { directory: "/fixture" }, metadata: {}, time: {} };
+  await f.run(() => Effect.gen(function* () {
+    const caller = { ...f.caller, sessionID: "ses_assigned", agent: "rings-wizard" };
+    const context = () => ({ sessionID: "ses_assigned", agent: "rings-wizard", tools: Object.fromEntries(["read", "grep", "glob", "rings_control", "execute", "shell", "edit", "mcp_write"].map(name => [name, {}])), system: [] as { type: string; text: string }[] });
+    const active = context(); yield* f.hooks.context(active);
+    assert.ok(active.tools.execute); assert.ok(!active.system.some(p => /This turn is read-only/i.test(p.text)));
+    const humanDenial = { ...caller, action: "read", resources: ["private-source"], effect: "deny" };
+    yield* f.hooks["permission.evaluate"](humanDenial); assert.equal(humanDenial.effect, "deny");
+    const proof = yield* f.tools.evidence.execute({ artifact: "source", identity: "v1", method: "Read source", result: "pass", behavior: "Observed bounded fact", limits: "Snapshot" }, { ...caller, id: "call_before_report" });
+    const evidenceID = JSON.parse(proof.content).evidenceID;
+    yield* f.tools.result.execute({ assignment: "assignment", report: "Bounded source finding", evidence: [evidenceID] }, { ...caller, id: "call_report_result" });
+    for (const state of ["reported", "accepted"] as const) {
+      if (state === "accepted") f.engine.acceptAssignment(f.id, "ses_child", "accept-reported", "assignment");
+      assert.equal(f.store.get(f.id)!.assignments.assignment!.state, state);
+      const event = context(); yield* f.hooks.context(event);
+      assert.deepEqual(Object.keys(event.tools).sort(), ["glob", "grep", "read", "rings_control"]);
+      const notice = event.system.find(p => /This turn is read-only/i.test(p.text))!.text;
+      assert.match(notice, /reported\/accepted.*CURRENT and subsequent turns/i);
+      assert.match(notice, /notice alone does not establish an earlier breach/i);
+      assert.match(notice, /contemporaneous human\/native permissions, context, and receipts/i);
+      assert.match(notice, /receipts never override human restrictions/i);
+      assert.match(notice, /not assert past permission without that context.*specific denials or genuine uncertainty/i);
+      for (const tool of ["execute", "shell", "edit", "mcp_write"]) assert.ok(Exit.isFailure(yield* f.hooks["execute.before"]({ ...caller, tool }).pipe(Effect.exit)));
+      const permission = { ...caller, action: "edit", resources: ["source"], effect: "allow" };
+      yield* f.hooks["permission.evaluate"](permission); assert.equal(permission.effect, "deny");
+      assert.ok(f.store.get(f.id)!.evidence[evidenceID], "a later fence does not erase the earlier successful check");
+    }
+    assert.equal(f.calls.creates, 0, "the harness invokes no native model task");
+  }));
+});

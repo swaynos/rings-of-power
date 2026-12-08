@@ -80,6 +80,10 @@ test("ordinary advocate message alone is not a response record, but an exact typ
     rejectUnchanged(f, "message-is-not-response", f.concern.id, error => assert.match(error.message, /no direct response attempt/));
     const beforeActors = f.get().actors; const gm = beforeActors.gm!;
     f.engine.respond(f.id, "root", "advocate-typed-response", f.concern.id, "I retract the universal delivery claim; independently examine what the trace establishes", false);
+    const notifications = Object.values(f.get().messages).filter(m => m.kind === "concern-response" && m.to === "gm");
+    assert.equal(notifications.length, 1, "the substantive typed response already notifies GM exactly once");
+    assert.equal(notifications[0]!.from, "ash");
+    assert.equal(f.get().concerns[f.concern.id]!.responses.length, 1, "notification is not a second advocate response");
     f.engine.assign(f.id, "gm", "one-fresh-wizard", { ...f.input, dispute: f.concern.id });
     const w = f.get(); const assignments = Object.values(w.assignments); assert.equal(assignments.length, 1);
     const task = assignments[0]!; const wizard = w.actors[task.actor]!;

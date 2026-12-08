@@ -76,3 +76,55 @@ test("human tool restrictions and native turn fences still prohibit forbidden ex
   }
   assert.equal(readOnlyTool("execute"), false); assert.equal(readOnlyPermission("edit"), false);
 });
+
+
+test("reviewers distinguish stored evidence references from source citations without hiding real concerns", () => {
+  for (const role of ["rings-nenya", "rings-vilya", "rings-narya"]) {
+    const instruction = instructions[role]!;
+    assert.match(instruction, /concern\.evidence.*exact EXISTING IDs.*rings\.evidence/i, role);
+    assert.match(instruction, /source citations.*response\/claim/i, role);
+    assert.match(instruction, /perform and record the actual check.*existing permissions/i, role);
+    assert.match(instruction, /do not coerce.*empty array.*suppress a true concern/i, role);
+  }
+});
+
+test("typed responses notify GM without redundant messages, but advocacy and material communication remain required", () => {
+  for (const instruction of Object.values(instructions)) {
+    assert.match(instruction, /successful rings\.concern_response.*notifies GM/i);
+    assert.match(instruction, /not duplicate an unchanged response.*rings\.message/i);
+    assert.match(instruction, /further message only for new material facts, a question, or a blocker/i);
+    assert.match(instruction, /substantive advocate response remains required before a Wizard/i);
+  }
+  assert.match(ash, /record your own substantive view with rings\.concern_response/);
+  assert.match(gm, /Commission a Wizard only after a direct response attempt/);
+});
+
+test("correction-only notifications do not commission extra reviews or waive formal reviews and freshness", () => {
+  for (const role of ["rings-nenya", "rings-vilya", "rings-narya"]) {
+    const instruction = instructions[role]!;
+    assert.match(instruction, /correction notice without an identified current review ID.*not an unassigned review/i, role);
+    assert.match(instruction, /Reconcile the corrected scope and flag any actual new concern/i, role);
+    assert.match(instruction, /otherwise yield.*await the current GM review.*without unassigned rereads or arithmetic updates/i, role);
+    assert.match(instruction, /All current formal plan\/acceptance reviews.*fresh source checks remain mandatory/i, role);
+    assert.match(instruction, /real material-change reviews and concern response opportunities/i, role);
+  }
+});
+
+test("current fences do not invent historical breaches or let receipts override human restrictions", () => {
+  for (const instruction of Object.values(instructions)) {
+    assert.match(instruction, /reported\/accepted.*CURRENT and subsequent turns/i);
+    assert.match(instruction, /notice alone does not establish an earlier breach/i);
+    assert.match(instruction, /past calls against their contemporaneous human\/native permissions, context, and receipts/i);
+    assert.match(instruction, /successful receipt never overrides a human restriction/i);
+    assert.match(instruction, /not assert past permission without that context.*specific denials or genuine uncertainty.*materially relevant/i);
+  }
+});
+
+test("batching is limited to independent permitted source reads, not omitted checks or dependent decisions", () => {
+  for (const instruction of Object.values(instructions)) {
+    assert.match(instruction, /Batch independent read-only source inspections.*permitted turn.*offered tools allow parallel calls/i);
+    assert.match(instruction, /without omitting any source check/i);
+    assert.match(instruction, /not invoke execute to batch when this turn denies it/i);
+    assert.match(instruction, /not batch dependent mutations or conceal distinct decisions or concern dispositions/i);
+  }
+});
