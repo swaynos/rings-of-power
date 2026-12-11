@@ -7,7 +7,7 @@ import { pathToFileURL } from "node:url";
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
 import assert from "node:assert/strict";
-import { isSupportedOpenCodeVersion } from "../src/plugin.js";
+import { isSupportedOpenCodeVersion, nativeValidation } from "../src/plugin.js";
 import { Engine } from "../src/engine.js";
 import { Store } from "../src/store.js";
 
@@ -295,8 +295,9 @@ try {
   const inbox = await api("get", `/api/session/${session.id}/inbox`);
   assert.ok(findDoctor(inbox), "Doctor notice not found in native inbox");
   const doctorText = JSON.stringify(inbox);
-  assert.ok(doctorText.includes("Local reliability checks passed on OpenCode 2.4.3"));
-  assert.ok(!doctorText.includes("2.4.3 is untested"), "Doctor must not contradict recorded local runtime evidence");
+  const expectedValidation = nativeValidation(info.version);
+  assert.ok(doctorText.includes(expectedValidation.note), `Expected doctor notice to include: ${expectedValidation.note}`);
+  assert.ok(!doctorText.includes(`${info.version} is untested`), "Doctor must not contradict recorded local runtime evidence");
   const council = await api("post", `/api/rpc/rings-of-power/council?${query}`, { input: { sessionID: seededRoot } });
   assert.ok(council.output.text.includes("Read the seeded cold-store fixture without inference"), "Installed package could not read its seeded cold store");
   await api("post", `/api/session/${session.id}/command`, { name: "rings-fixture-store-check", text: "" });

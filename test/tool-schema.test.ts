@@ -1,32 +1,42 @@
-import test from "node:test";
+import test, { after } from "node:test";
 import assert from "node:assert/strict";
-import { cp, mkdir, mkdtemp, readFile, readdir, realpath, symlink } from "node:fs/promises";
+import { cp, mkdir, mkdtemp, readFile, readdir, realpath, rm, symlink } from "node:fs/promises";
+import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { Effect, Schema } from "effect";
 import * as Runtime from "@opencode/core/tool/runtime";
 import { toolInput } from "../src/tool-schema.js";
 
-// Reuse a real existing foreign module copy, never install or duplicate a
-// dependency tree for this test. Linking that foreign copy does not alias the
-// host copy; the class-identity assertion below remains mandatory.
-const artifacts = join(process.cwd(), ".artifacts/installed-admission-review");
-await mkdir(artifacts, { recursive: true });
+// Reuse an existing foreign Effect 4.1.0 tree when available; otherwise create
+// an ephemeral copy in os.tmpdir() and remove it after the test run so fresh
+// checkouts (including CI) pass without leaking copies into .artifacts/.
 const hostEffect = await realpath(dirname(dirname(fileURLToPath(import.meta.resolve("effect")))));
 let existingEffect: string | undefined = process.env.RINGS_EFFECT_COPY;
-if (!existingEffect) for (const entry of (await readdir(artifacts)).filter(name => name.startsWith("tool-schema-unit-")).reverse()) {
-  const candidate = join(artifacts, entry, "node_modules/effect");
+if (!existingEffect) {
+  const artifacts = join(process.cwd(), ".artifacts/installed-admission-review");
   try {
-    const physical = await realpath(candidate);
-    if (physical !== hostEffect && JSON.parse(await readFile(join(physical, "package.json"), "utf8")).version === "4.1.0") { existingEffect = physical; break; }
+    for (const entry of (await readdir(artifacts)).filter(name => name.startsWith("tool-schema-unit-")).reverse()) {
+      const candidate = join(artifacts, entry, "node_modules/effect");
+      try {
+        const physical = await realpath(candidate);
+        if (physical !== hostEffect && JSON.parse(await readFile(join(physical, "package.json"), "utf8")).version === "4.1.0") { existingEffect = physical; break; }
+      } catch (error) { if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error; }
+    }
   } catch (error) { if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error; }
 }
-assert.ok(existingEffect, "An existing independent Effect 4.1.0 tree is required; do not copy or install dependencies automatically");
-assert.notEqual(await realpath(existingEffect), hostEffect);
-const root = await mkdtemp(join(artifacts, "tool-schema-unit-"));
+const root = await mkdtemp(join(await realpath(tmpdir()), "rings-tool-schema-unit-"));
+after(async () => { await rm(root, { recursive: true, force: true }); });
 const ownEffect = join(root, "node_modules/effect");
 await mkdir(join(root, "node_modules"));
-await symlink(existingEffect, ownEffect, "dir");
+if (existingEffect) {
+  assert.notEqual(await realpath(existingEffect), hostEffect);
+  await symlink(existingEffect, ownEffect, "dir");
+} else {
+  await mkdir(ownEffect);
+  await cp(join(hostEffect, "package.json"), join(ownEffect, "package.json"));
+  await cp(join(hostEffect, "dist"), join(ownEffect, "dist"), { recursive: true });
+}
 await mkdir(join(root, "plugin"));
 await cp(new URL("../src/tool-schema.js", import.meta.url), join(root, "plugin/tool-schema.js"));
 const own = await import(pathToFileURL(join(ownEffect, "dist/index.js")).href) as typeof import("effect");

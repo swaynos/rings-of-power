@@ -69,34 +69,40 @@ test("installed package loads and classifies a real native permission rejection 
 
   // Resolve from the actual installed plugin and SDK entrypoints, not just
   // repository node_modules. Matching versions must NOT mask separate classes.
+  const pkg = JSON.parse(await readFile(join(process.cwd(), "package.json"), "utf8")) as {
+    peerDependencies: Record<string, string>;
+  };
+  const sdkVersion = JSON.parse(
+    await readFile(join(process.cwd(), "node_modules/@opencode/sdk/package.json"), "utf8"),
+  ).version as string;
   const dependencies = [
-    ["@opencode/core", "2.4.3", "@opencode/core/permission"],
-    ["@opencode/plugin", "2.4.3", "@opencode/plugin/effect"],
-    ["@opencode/schema", "2.4.3", "@opencode/schema/session"],
-    ["effect", "4.1.0", "effect"],
+    ["@opencode/core", pkg.peerDependencies["@opencode/core"]!, sdkVersion, "@opencode/core/permission"],
+    ["@opencode/plugin", pkg.peerDependencies["@opencode/plugin"]!, sdkVersion, "@opencode/plugin/effect"],
+    ["@opencode/schema", pkg.peerDependencies["@opencode/schema"]!, sdkVersion, "@opencode/schema/session"],
+    ["effect", pkg.peerDependencies.effect!, pkg.peerDependencies.effect!, "effect"],
   ] as const;
   // These packages expose import-only exports. Use Node's real ESM resolver
   // with explicit parent URLs (the flag enables its second argument), not CJS
   // require.resolve or a guessed node_modules path. No helper file is written.
   const resolved = await execute(process.execPath, ["--experimental-import-meta-resolve", "--input-type=module", "--eval",
     `const [plugin, sdk, entries] = JSON.parse(process.argv[1]); console.log(JSON.stringify(entries.map(entry => ({ own: import.meta.resolve(entry, plugin), host: import.meta.resolve(entry, sdk) }))));`,
-    JSON.stringify([pathToFileURL(join(installed, "dist/src/plugin.js")).href, import.meta.resolve("@opencode/sdk/effect"), dependencies.map(([, , entry]) => entry)]),
+    JSON.stringify([pathToFileURL(join(installed, "dist/src/plugin.js")).href, import.meta.resolve("@opencode/sdk/effect"), dependencies.map(([, , , entry]) => entry)]),
   ], { timeout: 5000 });
   const entries = JSON.parse(resolved.stdout) as Array<{ own: string; host: string }>;
   const graphs = [];
-  for (const [index, [name, version]] of dependencies.entries()) {
+  for (const [index, [name, ownVersion, hostVersion]] of dependencies.entries()) {
     const ownRoot = await realpath(join(prefix, "node_modules", name));
     const hostRoot = await realpath(join(process.cwd(), "node_modules", name));
     const ownEntry = await realpath(fileURLToPath(entries[index]!.own));
     const hostEntry = await realpath(fileURLToPath(entries[index]!.host));
-    for (const base of [ownRoot, hostRoot]) {
-      const manifest = JSON.parse(await readFile(join(base, "package.json"), "utf8"));
-      assert.equal(manifest.name, name); assert.equal(manifest.version, version);
-    }
+    const ownManifest = JSON.parse(await readFile(join(ownRoot, "package.json"), "utf8"));
+    const hostManifest = JSON.parse(await readFile(join(hostRoot, "package.json"), "utf8"));
+    assert.equal(ownManifest.name, name); assert.equal(ownManifest.version, ownVersion);
+    assert.equal(hostManifest.name, name); assert.equal(hostManifest.version, hostVersion);
     assert.ok(ownEntry.startsWith(ownRoot + "/"), `${name} must resolve in the installed dependency graph`);
     assert.ok(hostEntry.startsWith(hostRoot + "/"), `${name} must resolve in the SDK host root graph`);
     assert.notEqual(ownEntry, hostEntry, `${name} must exercise a different copy from the SDK host`);
-    graphs.push({ name, version, ownEntry, hostEntry });
+    graphs.push({ name, ownVersion, hostVersion, ownEntry, hostEntry });
   }
   const installedPermission = await import(entries[0]!.own) as typeof import("@opencode/core/permission");
   const hostPermission = await import(entries[0]!.host) as typeof import("@opencode/core/permission");

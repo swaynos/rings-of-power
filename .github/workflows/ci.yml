@@ -155,6 +155,7 @@ jobs:
         if: steps.scope.outputs.run == 'true'
         run: |
           npm install --no-save \
+            "@opencode/core@${{ steps.opencode.outputs.version }}" \
             "@opencode/plugin@${{ steps.opencode.outputs.version }}" \
             "@opencode/schema@${{ steps.opencode.outputs.version }}" \
             "@opencode/sdk@${{ steps.opencode.outputs.version }}"
