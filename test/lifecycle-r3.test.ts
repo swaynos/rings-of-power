@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import { Engine } from "../src/engine.js";
 import { Store } from "../src/store.js";
 import { nativeOutcome } from "../src/native-lifecycle.js";
+import { coordinationDigest } from "../src/view.js";
 import type { Assignment, Dispatch, Workflow } from "../src/schema.js";
 
 function setup() {
@@ -30,6 +31,39 @@ function setup() {
   };
   return { store, engine, id, get, pending, bind, assign, confirm, complete };
 }
+
+test("running-state rework refusal names state, owner and legal next action without changing authority", () => {
+  const f = setup(); try {
+    const task = f.assign("diagnostic"); f.bind(task.actor);
+    const before = f.get();
+    assert.throws(() => f.engine.rework(f.id, "gm", "invalid-running-rework", task.id, "Revise the result"), error => {
+      assert.match(String(error), /state=running, owner=gm, caller=gm/);
+      assert.match(String(error), /owner may send a clarification through rings.message/);
+      assert.match(String(error), /must not replay creation/); return true;
+    });
+    assert.deepEqual(f.get(), before);
+    assert.deepEqual(f.store.replay(f.id), before);
+  } finally { f.store.close(); }
+});
+
+test("post-compaction digest uses current revision and retired assignments from records, not stale parent prose", () => {
+  const f = setup(); try {
+    const obsolete = f.assign("obsolete-wrapper-pid-fact"); f.bind(obsolete.actor);
+    f.engine.message(f.id, "gm", "old-statement", obsolete.actor, "Treat local wrapper PID as the remote operation");
+    f.engine.humanInput(f.id, "human-original-correction", "The PID is the LOCAL wrapper. Do not repeat cleanup. The comparator result is failed, not passed.");
+    f.engine.classifyHuman(f.id, "root", "classify-correction", "human-original-correction", "correction", ["*"]);
+    const snapshot = f.get();
+    const digest = coordinationDigest(snapshot, "gm");
+    assert.match(digest, /Authoritative Rings digest/);
+    assert.ok(digest.includes(obsolete.id)); assert.match(digest, /"state":"stale"/);
+    assert.match(digest, /"revision":2/); assert.match(digest, /human-original-correction/);
+    assert.doesNotMatch(digest, /Treat local wrapper PID as the remote operation/);
+    assert.match(digest, /participant message is not a human correction/);
+    assert.equal(snapshot.assignments[obsolete.id]!.state, "stale");
+    assert.equal(snapshot.cancellations[obsolete.actor], "pending", "digest must not settle native obligations");
+    assert.deepEqual(f.store.get(f.id), snapshot, "digest is read-only");
+  } finally { f.store.close(); }
+});
 
 for (const role of ["worker", "owner", "wizard"] as const) test(`human resume recovers a proven-unstarted ${role} using the same actor and parent`, () => {
   const f = setup(); try {

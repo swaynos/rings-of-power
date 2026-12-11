@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { join } from "node:path";
-import { DateTime, Deferred, Effect, Schema, Stream, type Scope } from "effect";
+import { DateTime, Deferred, Effect, Fiber, Schema, Stream, type Scope } from "effect";
 import { Plugin } from "@opencode/plugin/effect";
 import type { OpenCodeEvent } from "@opencode/sdk/effect";
 import { fixtureResponse } from "./responses.js";
@@ -23,6 +23,44 @@ async function preserveRecovery(root: string, label: string) {
   console.log(JSON.stringify({ contract: label, artifacts: target }));
 }
 const controlResponse = (index: number, input: object) => fixtureResponse(index, { id: `fc_${index}_0`, type: "function_call", call_id: `call_${index}_0`, name: "rings_control", arguments: JSON.stringify(input) }, true);
+
+test("synthetic-only startup fails closed; a fresh original human objective enables the supported manual path", { timeout: 30000 }, async () => {
+  let requests = 0; let attempted = false;
+  const f = await fixture(async body => {
+    const n = ++requests;
+    if (body.model === "ash-nazg" && !attempted) {
+      attempted = true;
+      return response(n, { name: "rings_start", arguments: {
+        interpretation: "Model interpretation is not an authoritative human source",
+        constraints: "No external inference or child creation", acceptance: "Exact original-human provenance",
+      } });
+    }
+    return response(n);
+  }, { permissions: [{ action: "subagent", resource: "rings-game-master", effect: "deny" }] });
+  const store = new Store(join(f.root, "council.sqlite"));
+  try { await Effect.runPromise(Effect.scoped(Effect.gen(function* (): Effect.fn.Return<void, unknown, Scope.Scope> {
+    const host = yield* f.host;
+    const root = yield* host.session.create({ agent: ownerAgent, model: roleModel("ash-nazg"), location: Location.Ref.make({ directory: AbsolutePath.make(f.directory) }) });
+    const synthetic = yield* host.session.synthetic({ sessionID: root.id, text: "[Goal] Synthetic harness objective; not original human provenance.", resume: true });
+    yield* host.session.wait({ sessionID: root.id }).pipe(Effect.timeout("5 seconds"));
+    assert.equal(store.ids().length, 0, "synthetic text and the model interpretation cannot start a council");
+    const refused = yield* host.session.context({ sessionID: root.id });
+    assert.match(JSON.stringify(refused), /A source human objective is required/);
+    attempted = false;
+    const text = "Original human objective: inspect this private fixture without edits or external inference.";
+    const original = yield* host.session.prompt({ sessionID: root.id, text });
+    yield* host.session.wait({ sessionID: root.id }).pipe(Effect.timeout("5 seconds"));
+    const w = store.list()[0]!;
+    assert.ok(w);
+    assert.equal(w.root, root.id);
+    assert.equal(w.objectives[0]!.source, original.id);
+    assert.equal(w.objectives[0]!.text, text);
+    assert.notEqual(w.objectives[0]!.source, synthetic.id);
+    assert.equal(Object.keys(w.dispatches).length, 1);
+    assert.equal(Object.values(w.dispatches)[0]!.state, "failed", "manual source does not override native child restrictions");
+    assert.equal(w.actors.gm?.sessionID, undefined);
+  }))); } finally { store.close(); await preserveRecovery(f.root, "manual-original-objective"); }
+});
 
 test("post-closure cancellation recovers native context interruption with stale busy projection and no extra inference", { timeout: 30000 }, async () => {
   let store!: Store; let requests = 0; let started = false; let accepting = false;
@@ -512,6 +550,81 @@ test("stopped status turn exposes direct control but cannot run execute, shell o
   }))); } finally { store.close(); await preserveRecovery(f.root, "stopped-root-authority-r2"); }
 });
 
+test("queued human status does not settle a still-running pre-Stop tool or grant new writes", { timeout: 30000 }, async () => {
+  let store!: Store; let index = 0; let started = false; let heldRequested = false;
+  let oldCompletions = 0; let newWrites = 0; let statusTurns = 0;
+  const nativeEvents: Array<Record<string, unknown>> = [];
+  const entered = Deferred.makeUnsafe<void>(); const release = Deferred.makeUnsafe<void>();
+  const statusSeen = Deferred.makeUnsafe<void>();
+  const probe = Plugin.define({ id: "pre-stop-execution-status-race", effect: ctx => Effect.gen(function* () {
+    yield* ctx.tool.transform(editor => {
+    editor.add({ name: "held_native", description: "Hold one already-admitted fixture operation", input: Schema.Struct({}), options: { codemode: false },
+      execute: () => Effect.gen(function* () {
+        yield* Deferred.succeed(entered, undefined); yield* Deferred.await(release);
+        oldCompletions++; return { content: "Only the pre-Stop admitted operation completed" };
+      }).pipe(Effect.uninterruptible, Effect.orDie) });
+    editor.add({ name: "mcp_write", description: "Forbidden new fixture write", input: Schema.Struct({}), options: { codemode: false },
+      execute: () => Effect.sync(() => { newWrites++; return { content: "unsafe" }; }) });
+    });
+    yield* ctx.event.subscribe({ types: ["session.inbox.enqueued", "session.inbox.delivered", "session.inbox.cancelled", "session.execution.started", "session.execution.interrupted", "session.execution.succeeded", "session.execution.failed"] }).pipe(Stream.runForEach(event => Effect.sync(() => {
+      assert.ok(nativeEvents.length < 200, "bounded event-observation fixture overflow");
+      nativeEvents.push({ type: event.type, id: event.id, durable: event.durable, sessionID: event.data.sessionID, inboxID: "inboxID" in event.data ? event.data.inboxID : undefined });
+    })), Effect.forkScoped);
+  }) });
+  const f = await fixture(async body => {
+    const n = ++index; const w = store?.list()[0];
+    if (body.model === "ash-nazg" && !started) {
+      started = true;
+      return response(n, { name: "rings_start", arguments: { interpretation: "Pre-Stop execution identity fixture", constraints: "No resume or replacement execution", acceptance: "Status cannot settle old work or write" } });
+    }
+    if (body.model === "ash-nazg" && w?.state === "active" && !heldRequested) {
+      heldRequested = true;
+      return fixtureResponse(n, { id: `fc_${n}_0`, type: "function_call", call_id: `call_${n}_0`, name: "held_native", arguments: "{}" }, true);
+    }
+    if (body.model === "ash-nazg" && w?.state === "stopped") {
+      const tools = (body.tools ?? []).map((t: { name: string }) => t.name);
+      assert.ok(tools.includes("rings_control"));
+      for (const name of ["execute", "shell", "mcp_write", "held_native"]) assert.ok(!tools.includes(name), name);
+      const pending = Object.entries(w.humanInputs).find(([, input]) => input.state === "pending");
+      if (pending) return controlResponse(n, { action: "classify", source: pending[0], effect: "conversation", affected: [] });
+      statusTurns++;
+      await Effect.runPromise(Deferred.succeed(statusSeen, undefined));
+      if (statusTurns === 1) return fixtureResponse(n, { id: `fc_${n}_0`, type: "function_call", call_id: `call_${n}_0`, name: "mcp_write", arguments: "{}" }, true);
+    }
+    return response(n);
+  }, { plugins: [probe] });
+  store = new Store(join(f.root, "council.sqlite"));
+  try { await Effect.runPromise(Effect.scoped(Effect.gen(function* (): Effect.fn.Return<void, unknown, Scope.Scope> {
+    const host = yield* f.host;
+    const root = yield* host.session.create({ agent: ownerAgent, model: roleModel("ash-nazg"), location: Location.Ref.make({ directory: AbsolutePath.make(f.directory) }) });
+    yield* host.session.prompt({ sessionID: root.id, text: "Start one held fixture operation, then exercise human Stop." });
+    yield* Deferred.await(entered).pipe(Effect.timeout("5 seconds"));
+    const stop = yield* host.session.command({ sessionID: root.id, name: "rings-stop", text: "" }).pipe(Effect.forkScoped);
+    try {
+      yield* Effect.gen(function* () { while (store.list()[0]?.state !== "stopped") yield* Effect.sleep("5 millis"); }).pipe(Effect.timeout("5 seconds"));
+      // Command acknowledgement proves boundary admission, not quiescence.
+      // The old uninterruptible operation is still held at this point.
+      yield* Fiber.join(stop);
+      assert.equal(oldCompletions, 0);
+      yield* host.session.prompt({ sessionID: root.id, text: "Status only; never resume or replay the old operation.", delivery: "queue" });
+      yield* Effect.gen(function* () { while (!Object.values(store.list()[0]!.humanInputs).some(i => i.state === "pending")) yield* Effect.sleep("5 millis"); }).pipe(Effect.timeout("5 seconds"));
+      assert.equal(oldCompletions, 0); assert.equal(statusTurns, 0);
+      assert.notEqual(store.list()[0]!.cancellations[root.id], "confirmed", "queued status is not settlement of pre-Stop work");
+      yield* Deferred.succeed(release, undefined);
+      yield* Deferred.await(statusSeen).pipe(Effect.timeout("5 seconds"));
+      yield* host.session.wait({ sessionID: root.id }).pipe(Effect.timeout("5 seconds"));
+      yield* Fiber.join(stop);
+      assert.equal(oldCompletions, 1, "only the operation admitted before Stop can finish");
+      assert.equal(newWrites, 0); assert.ok(statusTurns >= 1);
+      assert.equal(store.list()[0]!.state, "stopped");
+      assert.equal(Object.keys(store.list()[0]!.dispatches).length, 1, "no native creation replay");
+    } finally { yield* Deferred.succeed(release, undefined); }
+  }))); } finally {
+    await writeFile(join(f.root, "native-event-observations.json"), JSON.stringify({ nativeEvents, oldCompletions, newWrites, statusTurns, requests: index }, null, 2));
+    store.close(); await preserveRecovery(f.root, "pre-stop-crossing-status-r1");
+  }
+});
+
 test("human reconciles a fenced SENDING envelope from its exact native receipt, cancels idle, and resumes without replay", { timeout: 30000 }, async () => {
   let store!: Store; let requests = 0; let started = false; let sent = false; let rootID!: Session.ID;
   const marker = "Native historical delivery receipt r2";
@@ -554,4 +667,84 @@ test("human reconciles a fenced SENDING envelope from its exact native receipt, 
       yield* host.session.command({ sessionID: rootID, name: "rings-stop", text: "" });
     })));
   } finally { store.close(); await preserveRecovery(f.root, "fenced-delivery-receipt-r2"); }
+});
+
+test("two acknowledged Stops and a fresh SDK scope preserve old source generations while fresh status stays read-only", { timeout: 30000 }, async () => {
+  let store!: Store; let requests = 0; let started = false; let statusTurns = 0; let statusPhase = false;
+  let rootID!: Session.ID; let oldID!: SessionMessage.ID; let betweenID!: SessionMessage.ID;
+  let before = 0; let epoch = "";
+  const scopes = { mounted: 0, finalized: 0 };
+  const observed = Deferred.makeUnsafe<void>();
+  const lifecycle = Plugin.define({ id: "native-status-scope-observer", effect: () => Effect.acquireRelease(
+    Effect.sync(() => { scopes.mounted++; }), () => Effect.sync(() => { scopes.finalized++; }),
+  ).pipe(Effect.asVoid) });
+  const f = await fixture(async body => {
+    const n = ++requests; const w = store?.list()[0];
+    if (body.model === "ash-nazg" && !started) {
+      started = true;
+      return response(n, { name: "rings_start", arguments: { interpretation: "Native source generation/reload fixture", constraints: "No resume, edits or replacement children", acceptance: "Only fresh current-generation source grants read-only status" } });
+    }
+    if (body.model === "ash-nazg" && statusPhase && w?.state === "stopped") {
+      const tools = (body.tools ?? []).map((t: { name: string }) => t.name);
+      assert.ok(tools.includes("rings_control"));
+      for (const name of ["execute", "shell", "write"]) assert.ok(!tools.includes(name));
+      const pending = Object.entries(w.humanInputs).find(([, input]) => input.state === "pending");
+      if (pending) return controlResponse(n, { action: "classify", source: pending[0], effect: "conversation", affected: [] });
+      statusTurns++;
+      await Effect.runPromise(Deferred.succeed(observed, undefined));
+    }
+    return response(n);
+  }, { plugins: [lifecycle] });
+  store = new Store(join(f.root, "council.sqlite"));
+  const receipt = (source: string, generation: number) => Effect.gen(function* () {
+    while (store.list()[0]?.humanInputs[source]?.native?.generation !== generation) yield* Effect.sleep("5 millis");
+  }).pipe(Effect.timeout("5 seconds"));
+  try {
+    await Effect.runPromise(Effect.scoped(Effect.gen(function* (): Effect.fn.Return<void, unknown, Scope.Scope> {
+    const host = yield* f.host;
+    const root = yield* host.session.create({ agent: ownerAgent, model: roleModel("ash-nazg"), location: Location.Ref.make({ directory: AbsolutePath.make(f.directory) }) }); rootID = root.id;
+    yield* host.session.prompt({ sessionID: root.id, text: "Start the isolated generation fixture." });
+    yield* host.session.wait({ sessionID: root.id }).pipe(Effect.timeout("5 seconds"));
+    yield* host.session.wait({ sessionID: Session.ID.make(store.list()[0]!.actors.gm!.sessionID!) }).pipe(Effect.timeout("5 seconds"));
+    yield* host.session.wait({ sessionID: root.id }).pipe(Effect.timeout("5 seconds"));
+    const old = yield* host.session.prompt({ sessionID: root.id, text: "Historical pre-first-Stop fixture input; do not perform work.", delivery: "queue", resume: false });
+    oldID = old.id;
+    yield* receipt(old.id, 0);
+    yield* host.session.command({ sessionID: root.id, name: "rings-stop", text: "" });
+    const between = yield* host.session.prompt({ sessionID: root.id, text: "Historical between-Stops fixture input; do not perform work.", delivery: "queue", resume: false });
+    betweenID = between.id;
+    yield* receipt(between.id, 1);
+    yield* host.session.command({ sessionID: root.id, name: "rings-stop", text: "" });
+    const stopped = store.list()[0]!;
+    assert.equal(stopped.generation, 2); assert.equal(stopped.humanExecution, false);
+    before = requests; epoch = stopped.rootStatus!.epoch;
+    })));
+    assert.ok(scopes.mounted > 0);
+    assert.equal(scopes.finalized, scopes.mounted, "the old SDK/plugin scope must fully finalize before reopening");
+    await Effect.runPromise(Effect.scoped(Effect.gen(function* (): Effect.fn.Return<void, unknown, Scope.Scope> {
+    const host = yield* f.host;
+    yield* host.agent.list({ location: Location.Ref.make({ directory: AbsolutePath.make(f.directory) }) });
+    // Agent listings do not establish that the session's plugin scope has
+    // mounted. Execute its zero-model command as the readiness boundary.
+    yield* host.session.command({ sessionID: rootID, name: "rings-doctor", text: "" });
+    const reloaded = store.list()[0]!;
+    assert.notEqual(reloaded.rootStatus!.epoch, epoch);
+    assert.equal(reloaded.humanExecution, false);
+    assert.equal(reloaded.humanInputs[oldID]!.native!.generation, 0);
+    assert.equal(reloaded.humanInputs[betweenID]!.native!.generation, 1);
+    assert.equal(requests, before, "scope reopening and no-resume boundaries perform no inference");
+    statusPhase = true;
+    const fresh = yield* host.session.prompt({ sessionID: rootID, text: "Fresh post-reopen status only. Do not resume or replay.", delivery: "queue" });
+    yield* receipt(fresh.id, 2);
+    yield* Deferred.await(observed).pipe(Effect.timeout("5 seconds"));
+    yield* host.session.wait({ sessionID: rootID }).pipe(Effect.timeout("5 seconds"));
+    const after = store.list()[0]!;
+    assert.equal(after.state, "stopped"); assert.ok(statusTurns > 0);
+    assert.equal(after.humanInputs[oldID]!.native!.generation, 0);
+    assert.equal(after.humanInputs[betweenID]!.native!.generation, 1);
+    assert.equal(Object.keys(after.dispatches).length, 1, "unknown creation was never replayed");
+    const context = (yield* host.session.context({ sessionID: rootID })) as SessionMessage.Info[];
+    for (const source of [oldID, betweenID, fresh.id]) assert.equal(context.filter(m => m.id === source && m.type === "user").length, 1, "same original ID appears once");
+    })));
+  } finally { store.close(); await preserveRecovery(f.root, "native-status-two-stops-reopen"); }
 });

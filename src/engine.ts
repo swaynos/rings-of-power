@@ -1,7 +1,8 @@
 import { posix } from "node:path";
 import { createHash } from "node:crypto";
 import { Store } from "./store.js";
-import { SCHEMA, perspectives, revision, envelopeContentHash, type Actor, type Assignment, type Concern, type Dispatch, type Evidence, type Objective, type Review, type Role, type Workflow } from "./schema.js";
+import { prepareStopBoundary, statusEligible } from "./human-status.js";
+import { SCHEMA, assertCurrent, invariant, perspectives, revision, envelopeContentHash, type Actor, type Assignment, type Concern, type Dispatch, type Evidence, type Objective, type Review, type Role, type Workflow } from "./schema.js";
 
 export const stable = (...parts: string[]) => createHash("sha256").update(parts.join("\0")).digest("hex").slice(0, 24);
 const required = (text: string, field: string) => { if (!text?.trim()) throw new Error(`${field} must not be empty`); return text; };
@@ -142,7 +143,14 @@ export class Engine {
     return this.edit(id, session, op, ["game-master", "owner"], (w, a) => {
       this.commitment(w, a);
       const t = w.assignments[assignmentID];
-      if (!t || t.owner !== a.id || t.revision !== revision(w) || !["reported", "blocked"].includes(t.state)) throw new Error("Rework requires an owned current reported or blocked assignment, not pending, running, accepted or stale work");
+      if (!t || t.owner !== a.id || t.revision !== revision(w) || !["reported", "blocked"].includes(t.state)) {
+        const next = !t ? "Read rings.status for an existing assignment ID."
+          : t.owner !== a.id ? `Only owner ${t.owner} (session ${w.actors[t.owner]?.sessionID ?? "not yet bound"}) may request rework.`
+          : t.revision !== revision(w) || t.state === "stale" ? "This assignment is superseded. Reconcile the current objective; do not revive old work."
+          : t.state === "running" || t.state === "pending" ? "The owner may send a clarification through rings.message; it must not replay creation. Rework is legal only after the actor reports or a native outcome blocks it. A real human scope correction must be classified by original Ash."
+          : "Accepted work cannot be silently reopened. Reconcile a new bounded assignment with current requirements and write ownership.";
+        throw new Error(`Rework requires an owned current reported or blocked assignment, not pending, running, accepted or stale work. Assignment ${assignmentID}: state=${t?.state ?? "missing"}, owner=${t?.owner ?? "none"}, caller=${a.id}, revision=${t?.revision ?? "none"} (current ${revision(w)}). ${next}`);
+      }
       if (!w.actors[t.actor]?.sessionID || Object.values(w.dispatches).some(d => d.actor === t.actor && ["pending", "starting", "uncertain"].includes(d.state))) throw new Error("Rework requires a confirmed actor session and reconciled native dispatch");
       required(text, "Rework request"); this.availableWrites(w, t); t.state = "running"; t.evidence = []; t.changedAtSequence = w.sequence + 1; t.reworkedAtSequence = w.sequence + 1;
       this.invalidateAcceptance(w, "rework");
@@ -276,7 +284,8 @@ export class Engine {
   humanInput(id: string, source: string, text: string): Workflow {
     return this.store.change(id, `human-input:${source}`, w => {
       if (!w) throw new Error("Workflow not found");
-      w.humanInputs[source] = { text, state: "pending" }; w.humanExecution = true; return w;
+      w.humanInputs[source] = { text, state: "pending" };
+      w.humanExecution = statusEligible(w); return w;
     });
   }
   classifyHuman(id: string, session: string, op: string, source: string, effect: "conversation" | "correction", affected: string[]): Workflow {
@@ -387,11 +396,12 @@ export class Engine {
   private noPendingHuman(w: Workflow): void {
     if (Object.values(w.humanInputs).some(i => i.state === "pending")) throw new Error("A human input awaits Ash-nazg classification. New commitments are suspended.");
   }
-  stop(id: string, op: string): Workflow {
+  stop(id: string, op: string, boundary?: { epoch: string; nativeID: string }): Workflow {
     return this.store.change(id, op, w => {
       if (!w) throw new Error("Workflow not found");
       if (w.state === "closed") return w;
       w.state = "stopped"; w.generation++; w.humanExecution = false;
+      if (boundary) prepareStopBoundary(w, boundary.epoch, boundary.nativeID);
       for (const a of Object.values(w.actors)) if (a.sessionID) w.cancellations[a.sessionID] ??= "pending";
       for (const d of Object.values(w.dispatches)) for (const sid of d.observedSessions ?? []) w.cancellations[sid] ??= "pending";
       for (const m of Object.values(w.messages)) {
@@ -406,16 +416,24 @@ export class Engine {
     });
   }
   resume(id: string, source: string): Workflow {
+    const observed = this.store.get(id);
+    let proven = new Set<string>();
+    if (observed?.state === "stopped" && !Object.keys(observed.background).length
+      && Object.values(observed.cancellations).every(status => status === "confirmed")) {
+      const events = this.store.iterateEvents(id, { through: observed.sequence });
+      const history = function* () { for (const event of events) { const snapshot: unknown = JSON.parse(event.body); assertCurrent(snapshot); invariant(snapshot); if (snapshot.sequence !== event.seq) throw new Error("Event sequence mismatch"); yield snapshot; } };
+      proven = this.provenUnstarted(observed, Object.values(observed.actors), history());
+    }
     return this.store.change(id, `resume:${source}`, w => {
       if (!w || w.state !== "stopped") throw new Error("Only a human can explicitly resume a stopped workflow");
+      if (w.sequence !== observed?.sequence) throw new Error("Workflow changed during resume history inspection; inspect again without replaying an admission");
       this.noPendingHuman(w);
       if (Object.keys(w.background).length) throw new Error("Background work remains active or unconfirmed");
       if (Object.values(w.cancellations).some(s => s !== "confirmed")) throw new Error("Cancellation remains unconfirmed");
       if (Object.values(w.dispatches).some(d => d.state === "uncertain")) throw new Error("Reconcile uncertain dispatch before resume");
-      const history = this.store.events(id).map(e => JSON.parse(e.body) as Workflow);
-      if (!w.actors.gm!.sessionID && !this.provenUnstarted(w, w.actors.gm!, history)) throw new Error("Unbound Game Master is not proven unstarted; reconcile its native history before resume. Never replay an uncertain start.");
+      if (!w.actors.gm!.sessionID && !proven.has(w.actors.gm!.id)) throw new Error("Unbound Game Master is not proven unstarted; reconcile its native history before resume. Never replay an uncertain start.");
       const pending = Object.values(w.assignments).filter(t => t.revision === revision(w) && t.state === "pending");
-      const recoverable = new Set(pending.filter(t => w.actors[t.actor]?.assignment === t.id && ["worker", "owner", "wizard"].includes(w.actors[t.actor]!.role) && this.provenUnstarted(w, w.actors[t.actor]!, history)).map(t => t.id));
+      const recoverable = new Set(pending.filter(t => w.actors[t.actor]?.assignment === t.id && ["worker", "owner", "wizard"].includes(w.actors[t.actor]!.role) && proven.has(t.actor)).map(t => t.id));
       // A child's original parent may itself need creation. Queue behind that
       // exact parent only; an ineligible/missing ancestor cannot be swapped out.
       for (let size = -1; size !== recoverable.size;) {
@@ -451,23 +469,32 @@ export class Engine {
       return w;
     });
   }
-  private provenUnstarted(w: Workflow, actor: Actor, history: Workflow[]): boolean {
-    const dispatches = Object.values(w.dispatches).filter(d => d.actor === actor.id);
-    if (actor.sessionID || !dispatches.length || dispatches.some(d => d.state !== "cancelled" || d.parent !== actor.parent)) return false;
-    if (actor.assignment && w.assignments[actor.assignment]?.owner !== actor.parent) return false;
-    const cancelled = new Set<string>();
-    for (let i = 0; i < history.length; i++) {
-      const snapshot = history[i]!; const previous = history[i - 1]; const observed = snapshot.actors[actor.id];
-      if (observed && (observed.sessionID || observed.parent !== actor.parent)) return false;
-      if (Object.values(snapshot.evidence).some(e => e.reporter === actor.id) || Object.values(snapshot.lateReports ?? {}).some(r => r.reporter === actor.id)) return false;
-      for (const d of Object.values(snapshot.dispatches).filter(d => d.actor === actor.id)) {
-        if (!["pending", "cancelled"].includes(d.state) || d.parent !== actor.parent || d.sessionID || d.observedSessions?.length || snapshot.background[`native-admission:${d.id}`]) return false;
-        // Cancelled alone is not proof: it must be the durable pending -> Stop
-        // transition, with no admission/observation anywhere in that history.
-        if (d.state === "cancelled" && previous?.state === "active" && snapshot.state === "stopped" && snapshot.generation === previous.generation + 1 && previous.dispatches[d.id]?.state === "pending") cancelled.add(d.id);
+  private provenUnstarted(w: Workflow, actors: Actor[], history: Iterable<Workflow>): Set<string> {
+    const candidates = new Map(actors.flatMap(actor => {
+      const dispatches = Object.values(w.dispatches).filter(d => d.actor === actor.id);
+      return actor.sessionID || !dispatches.length || dispatches.some(d => d.state !== "cancelled" || d.parent !== actor.parent)
+        || actor.assignment && w.assignments[actor.assignment]?.owner !== actor.parent
+        ? [] : [[actor.id, { actor, dispatches, cancelled: new Set<string>() }] as const];
+    }));
+    let previous: Workflow | undefined;
+    for (const snapshot of history) {
+      if (snapshot.sequence !== (previous?.sequence ?? 0) + 1) throw new Error("Event sequence gap; resume history proof is incomplete");
+      for (const [id, candidate] of candidates) {
+        const { actor, cancelled } = candidate; const observed = snapshot.actors[id];
+        if (observed && (observed.sessionID || observed.parent !== actor.parent)
+          || Object.values(snapshot.evidence).some(e => e.reporter === id)
+          || Object.values(snapshot.lateReports ?? {}).some(r => r.reporter === id)) { candidates.delete(id); continue; }
+        for (const d of Object.values(snapshot.dispatches).filter(d => d.actor === id)) {
+          if (!["pending", "cancelled"].includes(d.state) || d.parent !== actor.parent || d.sessionID || d.observedSessions?.length || snapshot.background[`native-admission:${d.id}`]) { candidates.delete(id); break; }
+          // Cancelled alone is not proof: retain the exact pending -> Stop
+          // transition and reject any native admission in the entire history.
+          if (d.state === "cancelled" && previous?.state === "active" && snapshot.state === "stopped" && snapshot.generation === previous.generation + 1 && previous.dispatches[d.id]?.state === "pending") cancelled.add(d.id);
+        }
       }
+      previous = snapshot;
     }
-    return dispatches.every(d => cancelled.has(d.id));
+    if (previous?.sequence !== w.sequence) throw new Error("Resume history is incomplete");
+    return new Set([...candidates].filter(([, c]) => c.dispatches.every(d => c.cancelled.has(d.id))).map(([id]) => id));
   }
   expire(id: string): Workflow {
     return this.store.change(id, `expiry:${this.now()}`, w => {

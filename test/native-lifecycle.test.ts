@@ -5,16 +5,18 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { Cause, DateTime, Deferred, Effect, Exit, Fiber, Queue, Stream } from "effect";
+import { TestClock } from "effect/testing";
 import { Tool } from "@opencode/plugin/effect";
 import * as NativeToolRuntime from "@opencode/core/tool/runtime";
 import { Store } from "../src/store.js";
 import { Engine } from "../src/engine.js";
+import { reduceHumanNative, stopBoundaryText } from "../src/human-status.js";
 import { buildPlugin } from "../src/plugin.js";
 import { Admissions, actorMode, admissionKey, confirmedAdmission, currentDispatch, definiteNativeRefusal, intersectNativePolicies, nativeEnvelopeText, nativeOutcome, recoverIteration } from "../src/native-lifecycle.js";
 
 const bounded = <A>(effect: Effect.Effect<A, any, any>) => Effect.runPromise(effect.pipe(Effect.timeout("8 seconds")) as Effect.Effect<A, any>);
 
-function harness(options: { reviewWindow?: number } = {}) {
+function harness(options: { reviewWindow?: number; virtualClock?: boolean } = {}) {
   const artifacts = join(process.cwd(), ".artifacts", "native-lifecycle");
   mkdirSync(artifacts, { recursive: true });
   const path = join(mkdtempSync(join(artifacts, "case-")), "state.sqlite");
@@ -22,22 +24,28 @@ function harness(options: { reviewWindow?: number } = {}) {
   const w = engine.start("ses_root", "/fixture", { source: "human", text: "Check lifecycle", interpretation: "Goal", constraints: "No edit", acceptance: "Observed" }, "start");
   const d = Object.values(w.dispatches)[0]!;
   const tools: Record<string, any> = {}; const commands: Record<string, any> = {}; const hooks: Record<string, any> = {};
-  const calls = { synthetic: 0, interrupts: [] as string[], creates: 0 };
+  const calls = { synthetic: 0, boundaries: 0, interrupts: [] as string[], creates: 0 };
   const sessions: Record<string, any> = { ses_root: { id: "ses_root", agent: "ash-nazg", location: { directory: "/fixture" }, metadata: {}, time: {} } };
   const histories: Record<string, any[]> = {};
   const io = {
     events: Stream.never as Stream.Stream<any>,
     synthetic: (_: any): Effect.Effect<any, any> => Effect.sync(() => { calls.synthetic++; return {}; }),
+    boundary: (_: any): Effect.Effect<any, any> => Effect.sync(() => { calls.boundaries++; return {}; }),
     interrupt: (i: any): Effect.Effect<any, any> => Effect.sync(() => { calls.interrupts.push(i.sessionID); }),
     wait: (_: any): Effect.Effect<any, any> => Effect.never,
     native: (_: any, c: any): Effect.Effect<any, any, any> => Effect.gen(function* () { calls.creates++; yield* c.progress({ sessionID: "ses_child" }); return {}; }),
   };
   sessions.ses_child = { id: "ses_child", parentID: "ses_root", agent: "rings-game-master", location: { directory: "/fixture" }, metadata: {}, time: {} };
   sessions.ses_duplicate = { ...sessions.ses_child, id: "ses_duplicate" };
+  const sequences = new Map<string, number>();
   const context: any = {
     app: { version: "2.4.5" }, location: { directory: "/fixture", project: { canonical: "/fixture" } }, options: {},
     agent: { transform: () => Effect.void, get: () => Effect.succeed({ data: { model: { providerID: "fixture", id: "fixture" }, permissions: [] } }), list: () => Effect.succeed({ data: [] }) },
-    rpc: { register: () => Effect.void }, event: { subscribe: () => io.events },
+    rpc: { register: () => Effect.void }, event: { subscribe: () => io.events.pipe(Stream.map(event => {
+      if (event.durable) return event;
+      const sid = event.data.sessionID; const seq = (sequences.get(sid) ?? 0) + 1; sequences.set(sid, seq);
+      return { ...event, durable: { aggregateID: sid, seq, version: 1 } };
+    })) },
     permission: { hook: (name: string, fn: any) => Effect.sync(() => { hooks[`permission.${name}`] = fn; }) },
     tool: { list: () => Effect.succeed([{ id: "subagent", execute: (i: any, c: any) => io.native(i, c) }]), hook: (name: string, fn: any) => Effect.sync(() => { hooks[name] = fn; }), transform: (fn: any) => Effect.sync(() => fn({ namespace() {}, add(t: any) { tools[t.name] = t; } })) },
     command: { transform: (fn: any) => Effect.sync(() => fn({ add(c: any) { commands[c.name] = c; } })) },
@@ -45,7 +53,7 @@ function harness(options: { reviewWindow?: number } = {}) {
       get: (i: any) => Effect.sync(() => sessions[i.sessionID]),
       context: (i: any) => Effect.succeed(histories[i.sessionID] ?? []),
       update: (i: any) => Effect.sync(() => Object.assign(sessions[i.sessionID], i)),
-      synthetic: (i: any) => io.synthetic(i), interrupt: (i: any) => io.interrupt(i),
+      synthetic: (i: any) => i.metadata?.ringsStopBoundary ? io.boundary(i) : io.synthetic(i), interrupt: (i: any) => io.interrupt(i),
       wait: (i: any) => io.wait(i),
       hook: (name: string, fn: any) => Effect.sync(() => { hooks[name] = fn; }),
     },
@@ -54,12 +62,164 @@ function harness(options: { reviewWindow?: number } = {}) {
   const caller: any = { sessionID: "ses_root", agent: "ash-nazg", messageID: "msg_fixture", id: "call_fixture", progress: () => Effect.void, tool: {} };
   const invoke = (name: string, input: any = {}) => tools[name].execute(input, { ...caller, id: `call_${++n}` });
   const command = (name: string, text = "") => commands[name].execute({ sessionID: "ses_root", prompt: { text } });
-  const run = (body: () => Effect.Effect<any, any, any>) => bounded(Effect.scoped(Effect.gen(function* () {
-    yield* buildPlugin({ statePath: path, ...options }).effect(context);
-    return yield* body();
-  }))).finally(() => store.close());
-  return { store, engine, id: w.id, d, tools, hooks, calls, sessions, histories, io, caller, invoke, command, run };
+  const run = (body: () => Effect.Effect<any, any, any>) => {
+    const program = Effect.scoped(Effect.gen(function* () {
+     yield* buildPlugin({ statePath: path, ...options }).effect(context);
+     return yield* body();
+    }));
+    return bounded(options.virtualClock ? program.pipe(Effect.provide(TestClock.layer())) : program).finally(() => store.close());
+  };
+  return { store, engine, id: w.id, d, tools, hooks, calls, sessions, histories, io, context, caller, invoke, command, run };
 }
+
+test("missing model is an actionable pre-admission failure, not empty success; repair continues the same pending dispatch", async () => {
+  const f = harness(); let configured = false;
+  f.context.agent.get = () => Effect.succeed({ data: { model: configured ? { providerID: "fixture", id: "fixture" } : undefined, permissions: [] } });
+  await f.run(() => Effect.gen(function* () {
+    const before = f.store.get(f.id)!;
+    const failure = JSON.parse((yield* f.invoke("continue")).content);
+    assert.equal(failure.failures.length, 1);
+    assert.equal(failure.failures[0].id, f.d.id);
+    assert.equal(failure.failures[0].state, "pending");
+    assert.match(failure.failures[0].error, /Explicit model required for rings-game-master/);
+    assert.match(failure.failures[0].next, /registered parent/);
+    assert.equal(f.calls.creates, 0);
+    assert.deepEqual(f.store.get(f.id), before, "preflight failure must not claim an admission or append a snapshot");
+    configured = true;
+    const repaired = JSON.parse((yield* f.invoke("continue")).content);
+    assert.equal(repaired.failures.length, 0);
+    assert.equal(f.calls.creates, 1);
+    const current = f.store.get(f.id)!;
+    assert.equal(current.dispatches[f.d.id]!.state, "started");
+    assert.equal(current.actors.gm!.sessionID, "ses_child");
+    assert.equal(Object.keys(current.dispatches).length, 1);
+    yield* f.invoke("continue");
+    assert.equal(f.calls.creates, 1);
+  }));
+});
+
+test("failed status-scope persistence cannot leave historical humanExecution as managed authority", async () => {
+  const f = harness(); const notices: string[] = [];
+  f.store.change(f.id, "historic-status-scope", w => {
+    w!.state = "stopped"; w!.humanExecution = true;
+    w!.dispatches[f.d.id]!.state = "cancelled";
+    w!.rootStatus = { epoch: "old-scope", terminalSequence: 0, orphaned: {} };
+    return w!;
+  });
+  f.io.synthetic = i => Effect.sync(() => { f.calls.synthetic++; notices.push(i.text); return {}; });
+  const original = Store.prototype.change;
+  Store.prototype.change = function(id, operation, apply) {
+    if (operation.startsWith("status-scope:")) throw new Error("PRIVATE-RECORD-BODY-MUST-NOT-LOG");
+    return original.call(this, id, operation, apply);
+  };
+  try {
+    await f.run(() => Effect.gen(function* () {
+      const context = yield* f.hooks.context({ sessionID: "ses_root", agent: "ash-nazg", tools: { execute: {}, shell: {} }, system: [] }).pipe(Effect.exit);
+      assert.ok(Exit.isFailure(context));
+      assert.match(String(Exit.isFailure(context) ? Cause.squash(context.cause) : ""), /could not initialize/);
+      const write = yield* f.hooks["execute.before"]({ sessionID: "ses_root", agent: "ash-nazg", tool: "shell" }).pipe(Effect.exit);
+      assert.ok(Exit.isFailure(write));
+      const permission = { sessionID: "ses_root", agent: "ash-nazg", action: "edit", resources: ["source.ts"], effect: "allow" };
+      yield* f.hooks["permission.evaluate"](permission);
+      assert.equal(permission.effect, "deny");
+      yield* f.command("rings-doctor");
+      assert.match(notices.join("\n"), /initialization failed/);
+      assert.doesNotMatch(notices.join("\n"), /PRIVATE-RECORD/);
+      assert.equal(f.calls.creates, 0);
+      assert.equal(f.calls.boundaries, 0);
+    }));
+  } finally { Store.prototype.change = original; }
+});
+
+test("unavailable native executor reports the exact pending dispatch without claiming child creation", async () => {
+  const f = harness(); f.context.tool.list = () => Effect.succeed([]);
+  await f.run(() => Effect.gen(function* () {
+    const receipt = JSON.parse((yield* f.invoke("continue")).content);
+    assert.equal(receipt.failures.length, 1);
+    assert.match(receipt.failures[0].error, /executor is unavailable/);
+    assert.equal(receipt.failures[0].state, "pending");
+    assert.equal(f.calls.creates, 0);
+    assert.equal(f.store.get(f.id)!.dispatches[f.d.id]!.state, "pending");
+  }));
+});
+
+for (const lifecycle of ["active", "stopped", "closed"] as const) test(`${lifecycle}: 10,000 scheduler checks keep unchanged cancellation, event bytes, and lease traffic bounded`, async () => {
+  const f = harness({ virtualClock: true }); let attempts = 0;
+  f.store.change(f.id, "historical-obligation", w => {
+    w!.state = lifecycle;
+    if (lifecycle === "closed") w!.acceptedArtifact = "historical";
+    w!.dispatches[f.d.id]!.state = "cancelled";
+    w!.dispatches[f.d.id]!.observedSessions = ["ses_child"];
+    w!.cancellations.ses_child = "pending:original";
+    return w!;
+  });
+  f.io.interrupt = () => Effect.suspend(() => { attempts++; return Effect.fail(new Error("unchanged native failure")); });
+  await f.run(() => Effect.gen(function* () {
+    const projection = f.store.get(f.id)!;
+    const bytes = () => f.store.db.prepare("SELECT count(*) AS count,sum(octet_length(body)) AS bytes FROM events WHERE workflow=?").get(f.id);
+    const before = bytes();
+    const changes = () => f.store.db.prepare("PRAGMA data_version").get();
+    const changed = changes();
+    yield* TestClock.adjust("10000 seconds");
+    assert.equal(attempts, 8, "automatic retries pause after the defined attempt budget");
+    assert.deepEqual(f.store.get(f.id), projection, "unknown remains blocked; no unchanged maintenance snapshots");
+    assert.deepEqual(bytes(), before);
+    assert.deepEqual(changes(), changed, "empty drains must not write leases");
+    assert.equal(f.calls.creates, 0); assert.equal(f.calls.synthetic, 0);
+    yield* f.command("rings-doctor");
+    assert.equal(f.calls.synthetic, 1, "doctor is an explicit zero-model diagnostic only");
+  }));
+});
+
+test("unrelated native terminal events do not reset an exhausted cancellation budget", async () => {
+  const f = harness({ virtualClock: true }); let attempts = 0;
+  const events = Effect.runSync(Queue.unbounded<any>()); f.io.events = Stream.fromQueue(events);
+  f.store.change(f.id, "two-obligations", w => {
+    w!.state = "closed"; w!.acceptedArtifact = "historical"; w!.dispatches[f.d.id]!.state = "cancelled";
+    w!.dispatches[f.d.id]!.observedSessions = ["ses_child", "ses_duplicate"];
+    w!.cancellations = { ses_child: "pending:A", ses_duplicate: "confirmed" }; return w!;
+  });
+  f.io.interrupt = () => Effect.suspend(() => { attempts++; return Effect.fail(new Error("unchanged A failure")); });
+  await f.run(() => Effect.gen(function* () {
+    yield* TestClock.adjust("200 seconds"); assert.equal(attempts, 8);
+    for (let i = 0; i < 12; i++) {
+      const id = `evt_unrelated_B_${i}`;
+      yield* Queue.offer(events, { type: "session.execution.succeeded", id, data: { sessionID: "ses_duplicate" } });
+      while (!f.store.hasOperation(f.id, `native-outcome:${id}`)) yield* Effect.yieldNow;
+    }
+    assert.equal(attempts, 8, "B events carry no fresh evidence about A");
+    yield* TestClock.adjust("120 seconds"); assert.equal(attempts, 8);
+    f.io.interrupt = () => Effect.sync(() => { attempts++; });
+    yield* Queue.offer(events, { type: "session.execution.succeeded", id: "evt_A_settled", data: { sessionID: "ses_child" } });
+    while (f.store.get(f.id)!.cancellations.ses_child !== "confirmed") yield* Effect.yieldNow;
+    assert.equal(attempts, 9, "fresh A evidence rearms A only");
+    assert.equal(f.calls.creates, 0);
+  }));
+});
+
+test("a token replaced during the eighth inspection receives its own fresh cancellation budget", async () => {
+  const f = harness({ virtualClock: true }); let attempts = 0;
+  f.store.change(f.id, "old-obligation", w => {
+    w!.state = "closed"; w!.acceptedArtifact = "historical"; w!.dispatches[f.d.id]!.state = "cancelled";
+    w!.dispatches[f.d.id]!.observedSessions = ["ses_child"]; w!.cancellations.ses_child = "pending:old"; return w!;
+  });
+  const entered = Deferred.makeUnsafe<void>(); const release = Deferred.makeUnsafe<void>();
+  f.io.interrupt = () => Effect.gen(function* () {
+    attempts++;
+    if (attempts === 8) { yield* Deferred.succeed(entered, undefined); yield* Deferred.await(release); }
+    return yield* Effect.fail(new Error("unchanged native failure"));
+  });
+  await f.run(() => Effect.gen(function* () {
+    const advance = yield* TestClock.adjust("400 seconds").pipe(Effect.forkScoped);
+    yield* Deferred.await(entered);
+    f.store.change(f.id, "fresh-token-during-old-inspection", w => { w!.cancellations.ses_child = "pending:new"; return w!; });
+    yield* Deferred.succeed(release, undefined); yield* Fiber.join(advance);
+    assert.ok(attempts > 8, "the new token must be inspected, not inherit the old exhausted counter");
+    assert.equal(attempts, 16, "each of the two obligations gets at most eight automatic attempts");
+    assert.match(f.store.get(f.id)!.cancellations.ses_child!, /unconfirmed/);
+    assert.equal(f.calls.creates, 0);
+  }));
+});
 
 test("same-owner acquisition is not reentrant; expired owners cannot renew or release a successor", () => {
   const store = new Store(":memory:");
@@ -640,7 +800,12 @@ test("stopped original Ash can classify/status directly but execute/shell/edit/M
   const f = harness();
   await f.run(() => Effect.gen(function* () {
     yield* f.command("rings-stop");
-    f.engine.humanInput(f.id, "status-question", "What is happening? Do not resume.");
+    f.store.change(f.id, "verified-native-status-source", w => {
+      const boundary = w!.rootStatus!.boundary!; const epoch = w!.rootStatus!.epoch;
+      reduceHumanNative(w!, epoch, { kind: "enqueue", item: "synthetic", source: boundary.nativeID, text: stopBoundaryText(w!.id, w!.generation), sessionID: "ses_root", aggregateID: "ses_root", sequence: 10 });
+      reduceHumanNative(w!, epoch, { kind: "enqueue", item: "user", source: "msg_status_question", text: "What is happening? Do not resume.", sessionID: "ses_root", aggregateID: "ses_root", sequence: 11 });
+      return w!;
+    });
     const event = { sessionID: "ses_root", agent: "ash-nazg", tools: Object.fromEntries(["read", "grep", "glob", "rings_control", "execute", "write", "shell", "mcp_write"].map(x => [x, {}])), system: [] };
     yield* f.hooks.context(event);
     assert.deepEqual(Object.keys(event.tools).sort(), ["glob", "grep", "read", "rings_control"]);
@@ -648,7 +813,7 @@ test("stopped original Ash can classify/status directly but execute/shell/edit/M
     const permission = { sessionID: "ses_root", agent: "ash-nazg", action: "edit", resources: ["x"], effect: "allow" };
     yield* f.hooks["permission.evaluate"](permission); assert.equal(permission.effect, "deny");
     yield* f.invoke("control", { action: "status" });
-    yield* f.invoke("control", { action: "classify", source: "status-question", effect: "conversation", affected: [] });
+    yield* f.invoke("control", { action: "classify", source: "msg_status_question", effect: "conversation", affected: [] });
     assert.equal(f.store.get(f.id)!.state, "stopped");
     assert.equal(f.calls.creates, 0); assert.equal(f.calls.synthetic, 0);
   }));

@@ -5,8 +5,13 @@ import assert from "node:assert/strict";
 import { Effect } from "effect";
 import { OpenCode } from "@opencode/sdk/effect";
 import { Agent, Model, Provider, Plugin } from "@opencode/plugin/effect";
-import { buildPlugin, roleAgents } from "../src/plugin.js";
+import { buildPlugin as sourcePlugin, roleAgents } from "../src/plugin.js";
+import { pathToFileURL } from "node:url";
 import { fixtureTurnResponse, type ToolCall, type TurnOutput } from "./responses.js";
+import type { StoragePolicy } from "../src/storage-budget.js";
+const buildPlugin: typeof sourcePlugin = process.env.RINGS_TEST_PACKAGE
+  ? (await import(pathToFileURL(join(process.env.RINGS_TEST_PACKAGE, "dist/src/plugin.js")).href)).buildPlugin
+  : sourcePlugin;
 
 export const fixed = "export const total = (price, discount, tax) => price * (1 - discount) * (1 + tax);\n";
 export const broken = "export const total = (price, discount, tax) => price * (1 + tax) - discount;\n";
@@ -30,6 +35,7 @@ export async function fixture(fetch: (body: any, request: Request) => Promise<Re
   inheritModels?: string[];
   subagentDepth?: number;
   scenario?: ScenarioName;
+  storageBudget?: StoragePolicy;
 } = {}) {
   const root = await mkdtemp(join(await realpath(tmpdir()), "opencode-rings-"));
   const directory = join(root, "project");
@@ -63,7 +69,7 @@ export async function fixture(fetch: (body: any, request: Request) => Promise<Re
     }) },
     models: { fetch: false, snapshot: false }, fs: { filewatcher: false, fff: false },
     plugins: [
-      buildPlugin({ statePath: join(root, "council.sqlite") }),
+      buildPlugin({ statePath: join(root, "council.sqlite"), storageBudget: options.storageBudget }),
       Plugin.define({ id: "test-no-auxiliary-inference",
         effect: (ctx) => ctx.session.hook("title", (event) => Effect.sync(() => { event.result = "Fixture"; })).pipe(Effect.asVoid) }),
       ...options.plugins ?? [],

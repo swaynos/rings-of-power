@@ -26,7 +26,19 @@ export function setupCouncil(ctx: Plugin.Context): void {
           }
           else if (selected) ctx.ui.router.navigate({ type: "session", sessionID: selected });
         },
+      }, { id: "rings.doctor", title: "Run Rings doctor", group: "Rings", palette: true, slash: { name: "rings-doctor" },
+        run: async () => {
+          const route = ctx.ui.router.current();
+          const sessionID = route.type === "session" ? route.sessionID : undefined;
+          const location = (sessionID ? ctx.data.session.get(sessionID)?.location : undefined) ?? ctx.location ?? ctx.data.location.default();
+          try {
+            const report = await ctx.client.rpc(Council).doctor(sessionID ? { sessionID } : {}, { location }) as { text: string };
+            await ctx.ui.dialog.alert({ title: "Rings doctor", message: report.text });
+          } catch (error) {
+            await ctx.ui.dialog.alert({ title: "Rings doctor unavailable", message: String(error) });
+          }
+        },
       }],
-      bindings: ["rings.council"],
+      bindings: ["rings.council", "rings.doctor"],
     }));
 }

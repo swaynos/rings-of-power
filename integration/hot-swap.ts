@@ -19,6 +19,7 @@ import { isSupportedOpenCodeVersion } from "../src/plugin.js";
 
 const execute = promisify(execFile);
 const args = process.argv.slice(2);
+const watcherOnly = args.includes("--watcher-only");
 const option = (name: string) => { const i = args.indexOf(name); return i < 0 ? undefined : args[i + 1]; };
 assert.ok(option("--candidate"), "--candidate packed tarball or outside-repo installed package is required");
 const repo = await realpath(process.cwd());
@@ -94,11 +95,28 @@ export default Plugin.define({id:"rings-of-power",effect:ctx=>Effect.gen(functio
 }
 const oldPath = await wrapper("before", beforeEntry); const newPath = await wrapper("after", afterEntry);
 const requests: Array<Record<string, unknown>> = []; let providerError: string | undefined;
+let releaseContinuity: (() => void) | undefined;
+let continuityRequests = 0;
+const shellGate = join(scratch, "release-continuity-shell");
 const provider = createServer(async (req, res) => { try {
   const chunks: Buffer[] = []; let size = 0; for await (const chunk of req) { size += chunk.length; assert.ok(size < 2e6); chunks.push(chunk); }
   const body = JSON.parse(Buffer.concat(chunks).toString()); assert.ok(requests.length < 100, "Unexpected local model loop");
   const outputs = (body.input ?? []).filter((i: { type?: string }) => i.type === "function_call_output");
   requests.push({ index: requests.length + 1, model: body.model, outputs, at: Date.now() });
+  if (watcherOnly && JSON.stringify(body.input).includes("CONTINUITY_GATE")) {
+    continuityRequests++;
+    const index = requests.length;
+    if (continuityRequests > 1) {
+      const response = fixtureTurnResponse(index, { model: String(body.model), text: "CONTINUITY_COMPLETED" });
+      res.writeHead(response.status, Object.fromEntries(response.headers)); res.end(Buffer.from(await response.arrayBuffer())); return;
+    }
+    // Keep the native request open across the plugin-only watcher replacement.
+    // The response bytes are prepared now, not regenerated or retried later.
+    const response = fixtureTurnResponse(index, { model: String(body.model), calls: [{ name: "read", arguments: { path: join(project, "continuity.txt") } }] });
+    const bytes = Buffer.from(await response.arrayBuffer());
+    releaseContinuity = () => { res.writeHead(response.status, Object.fromEntries(response.headers)); res.end(bytes); };
+    return;
+  }
   const model = String(body.model); let agent: string | undefined;
   if (!outputs.length) { if (model.startsWith("root-")) agent = "depth-one"; if (model.startsWith("one-")) agent = "depth-two"; if (model.startsWith("two-")) agent = "depth-three"; }
   const response = fixtureTurnResponse(requests.length, { model, ...(agent ? { calls: [{ name: "rehearsal_dispatch", arguments: { agent } }] } : { text: model.startsWith("three-") ? "NATIVE_DEPTH_THREE_REACHED" : "Local scripted rehearsal complete." }) });
@@ -141,6 +159,7 @@ async function until(label: string, condition: () => Promise<any>, budget = 3000
 const probe = async () => { const value = await api("POST", `/api/rpc/rings-hot-swap-probe/inspect?${query}`, { input: {} }); return value.output ?? data(value); };
 const traceRows = async () => (await readFile(trace, "utf8")).trim().split("\n").filter(Boolean).map(line => JSON.parse(line));
 let server: ChildProcess | undefined; let closed = false; let result: Record<string, unknown> = { passed: false, artifacts, scratch, endpoint };
+let continuity: { sessionID: string; shellID: string; shellPID: number; completed?: boolean } | undefined;
 async function snapshot(epoch: string) {
   const agents: Record<string, unknown> = {};
   for (const id of ["build", "unrelated-agent", ...roles]) agents[id] = data(await api("GET", `/api/agent/${id}?${query}`));
@@ -171,14 +190,47 @@ try {
   const beforeRequests = requests.slice(beforeStart); assert.ok(beforeRequests.some(r => r.model === "two-before")); assert.ok(!beforeRequests.some(r => r.model === "three-before"));
   assert.match(JSON.stringify(beforeRequests), /Subagent depth limit reached \(2\)/);
   await save("depth-before.json", { root: oldSession.id, requests: beforeRequests });
+  if (watcherOnly) {
+    await writeFile(join(project, "continuity.txt"), "CONTINUITY_READ_SUCCEEDED\n");
+    const session = data(await api("POST", "/api/session", { agent: "build", title: "Unrelated native continuity", location: { directory: project } }));
+    await intent("hold-owned-unrelated-model-and-shell", { sessionID: session.id, shellGate });
+    await api("POST", `/api/session/${session.id}/prompt`, { text: "CONTINUITY_GATE: return CONTINUITY_COMPLETED once released." });
+    await until("unrelated model request held", async () => releaseContinuity !== undefined);
+    const script = `const fs=require("node:fs");console.log("CONTINUITY_STARTED");const timer=setInterval(()=>{if(fs.existsSync(${JSON.stringify(shellGate)})){clearInterval(timer);console.log("CONTINUITY_COMPLETED");}},20);`;
+    const shell = data(await api("POST", `/api/shell?${query}`, { command: `node -e '${script.replaceAll("'", "'\\''")}'`, timeout: 0 }));
+    assert.ok(shell.id && shell.pid); continuity = { sessionID: session.id, shellID: shell.id, shellPID: shell.pid };
+    assert.equal(shell.status, "running");
+  }
   await intent("replace-only-isolated-project-config", { from: oldPath, to: newPath, depth: [2, 3], archiveSHA, candidateSHA });
   await writeFile(configFile + ".next", JSON.stringify(afterConfig), { mode: 0o600 }); await rename(configFile + ".next", configFile);
-  // One explicit location reload. Its unknown outcome is inspected, never replayed.
-  await intent("reload-location-once", { endpoint });
-  const reload = await api("POST", "/api/location/reload", undefined, true); await save("reload-response.json", reload);
+  // Watcher-only mode must not invalidate the entire location service graph.
+  let reload: { status: number; value?: unknown } | undefined;
+  if (!watcherOnly) {
+    await intent("reload-location-once", { endpoint });
+    reload = await api("POST", "/api/location/reload", undefined, true); await save("reload-response.json", reload);
+  }
   const current = await until("new same-ID plugin scope", async () => { const p = await probe(); return p.epoch === "after" && p.ticks >= 3 && p; });
-  assert.equal(reload.status, 204, "The one explicit location reload did not return its expected acknowledgement");
+  if (reload) assert.equal(reload.status, 204, "The one explicit location reload did not return its expected acknowledgement");
   assert.equal(current.pid, initial.probe.pid, "Real server PID changed"); assert.equal(closed, false);
+  if (continuity) {
+    const shell = data(await api("GET", `/api/shell/${continuity.shellID}?${query}`));
+    assert.equal(shell.pid, continuity.shellPID); assert.equal(shell.status, "running");
+    assert.ok(data(await api("GET", "/api/session/active"))[continuity.sessionID], "Unrelated native request was interrupted by replacement");
+    releaseContinuity!(); releaseContinuity = undefined;
+    await writeFile(shellGate, "release\n");
+    await api("POST", `/api/experimental/session/${continuity.sessionID}/wait`);
+    const context = data(await api("GET", `/api/session/${continuity.sessionID}/context`));
+    assert.ok(JSON.stringify(context).includes("CONTINUITY_COMPLETED"));
+    assert.ok(JSON.stringify(context).includes("CONTINUITY_READ_SUCCEEDED"), "A tool from the pre-swap native model snapshot must execute successfully after replacement");
+    assert.equal(continuityRequests, 2, "One original request plus one tool-result continuation; no retry");
+    await until("original unrelated shell completes", async () => {
+      const settled = data(await api("GET", `/api/shell/${continuity!.shellID}?${query}`));
+      assert.equal(settled.pid, continuity!.shellPID); return settled.status === "exited" && settled;
+    });
+    const output = data(await api("GET", `/api/shell/${continuity.shellID}/output?${query}`));
+    assert.match(output.output, /CONTINUITY_STARTED[\s\S]*CONTINUITY_COMPLETED/);
+    continuity.completed = true; await save("unrelated-continuity.json", continuity);
+  }
   const next = await snapshot("after"); assert.equal(data(next.info).version, data(initial.info).version); assert.deepEqual(data(next.providers).map((p: any) => p.id), ["counter"]);
   const plugins = data(next.plugins); assert.equal(plugins.filter((p: any) => p.id === "rings-of-power").length, 1); assert.equal(plugins.find((p: any) => p.id === "rings-of-power").state.status, "active");
   const commands = data(next.commands); assert.equal(commands.filter((c: any) => c.name === "rings-doctor").length, 1);
@@ -213,9 +265,10 @@ try {
   assert.equal(providerError, undefined); assert.deepEqual(await manifest(candidate), candidateFiles, "Candidate bytes changed during rehearsal");
   assert.deepEqual(await manifest(dirname(beforeEntry)), beforeFiles, "Preserved before-runtime bytes changed during rehearsal");
   await save("depth-after.json", { root: newSession.id, requests: requests.slice(afterStart) });
-  result = { ...result, passed: true, serverPIDBefore: initial.probe.pid, serverPIDAfter: current.pid, sameEndpoint: endpoint, originalSpawnPID: server.pid, beforeEntry, afterEntry, archiveSHA, candidateSHA, oldScopeFinalized: true, onlyCurrentProbeActive: true, ringsRPCRegisteredBeforeAndAfter: true, maxActiveScopes, oldTimerCeasedAfterFinalization: true, oldContextHookRemoved: true, nativeDepthBefore: "level three denied at limit two", nativeDepthAfter: "level three local model actually invoked", nativeModelsUpdated: true, unrelatedConfigPreserved: true, localModelRequests: requests.length, paidModelRequests: 0, finalCandidateAcceptance: false, limits: ["Isolated service only; no claim about the healthy shared service or live cutover", "Probe timer shares the original effect scope; production scheduler internals are not patched", "Rehearsal proves this exact input candidate, not later source or packages", "One explicit location reload is tested; watcher-only reload latency is not isolated", "No active legacy workflow or old coordination store is migrated"] };
+  result = { ...result, passed: true, watcherOnly, unrelatedContinuity: continuity, serverPIDBefore: initial.probe.pid, serverPIDAfter: current.pid, sameEndpoint: endpoint, originalSpawnPID: server.pid, beforeEntry, afterEntry, archiveSHA, candidateSHA, oldScopeFinalized: true, onlyCurrentProbeActive: true, ringsRPCRegisteredBeforeAndAfter: true, maxActiveScopes, oldTimerCeasedAfterFinalization: true, oldContextHookRemoved: true, nativeDepthBefore: "level three denied at limit two", nativeDepthAfter: "level three local model actually invoked", nativeModelsUpdated: true, unrelatedConfigPreserved: true, localModelRequests: requests.length, paidModelRequests: 0, finalCandidateAcceptance: false, limits: ["Isolated service only; no claim about the healthy shared service or live cutover", "Probe timer shares the original effect scope; production scheduler internals are not patched", "Rehearsal proves this exact input candidate, not later source or packages", watcherOnly ? "Watcher-only replacement; unrelated native model and shell span replacement" : "One explicit location reload is tested; watcher-only reload latency is not isolated", "No active legacy workflow or old coordination store is migrated"] };
 } catch (error) { result.error = String(error); result.stack = error instanceof Error ? error.stack : undefined; process.exitCode = 1; }
 finally {
+  releaseContinuity?.(); await writeFile(shellGate, "release\n");
   await save("model-requests.json", requests);
   if (server?.pid && !closed) { await intent("stop-only-owned-process-group", { pid: server.pid }); try { process.kill(-server.pid, "SIGTERM"); } catch {} await until("owned service exit", async () => closed, 5000).catch(async () => { try { process.kill(-server!.pid!, "SIGKILL"); } catch {} await until("owned service killed", async () => closed, 5000).catch(() => {}); }); }
   provider.closeAllConnections(); await new Promise<void>(ok => provider.close(() => ok()));

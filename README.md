@@ -236,12 +236,21 @@ not accidentally resume paused work. For reconciliation commands
 (`/rings-reconcile`, `rings.continue`), Stop behavior, and recovery procedures,
 see the [operator guide](docs/operator-guide.md).
 
+For a synthetic-goal-only session, send the actual objective as a normal human
+message in the same Ash-nazg session before starting Rings. Harness goal text
+and the model's interpretation are not authoritative original input. This
+manual path preserves the root and its history; it does not resume an existing
+stopped council or override permissions.
+
 ## Requirements and setup
 
 ### Requirements
 
-- **OpenCode 2.4.5** is the tested native contract (the version check admits
-  later stable V2 releases, though their behavior is unverified).
+- **OpenCode 2.4.3 is the local repair target**, with exact development/peer
+  pins. The recorded prior full native contract remains **2.4.5**. Current
+  2.4.3 scripted SDK and isolated Bun checks are scoped in the
+  [validation record](docs/implementation-status.md); the broad version check
+  does not establish compatibility with other versions.
 - **Node.js 24+** for build tools (upstream OpenTUI declares Node `>=26.4`, so
   Node 24 may print an engine warning).
 - An explicit available model configured for each internal role.

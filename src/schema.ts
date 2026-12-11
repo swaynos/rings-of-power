@@ -18,7 +18,17 @@ export type Envelope = { id: string; from: string; to: string; kind: string; tex
 export const envelopeContentHash = (m: Pick<Envelope, "id" | "nativeID" | "from" | "to" | "kind" | "text" | "revision" | "generation" | "reference">): string => createHash("sha256").update(JSON.stringify([m.id, m.nativeID, m.from, m.to, m.kind, m.text, m.revision, m.generation, m.reference ?? null])).digest("hex");
 export type Dispatch = { id: string; actor: string; parent: string; text: string; revision: number; generation: number; state: "pending" | "starting" | "started" | "uncertain" | "failed" | "cancelled"; sessionID?: string; observedSessions?: string[]; reference?: string; error?: string };
 export type LateReport = { id: string; assignment: string; reporter: string; revision: number; generation: number; report: string; evidence: string[]; observedAt: number };
-export type Workflow = { schema: typeof SCHEMA; id: string; root: string; directory: string; state: "active" | "stopped" | "closed"; generation: number; sequence: number; objectives: Objective[]; actors: Record<string, Actor>; assignments: Record<string, Assignment>; reviews: Record<string, Review>; concerns: Record<string, Concern>; evidence: Record<string, Evidence>; messages: Record<string, Envelope>; dispatches: Record<string, Dispatch>; cancellations: Record<string, string>; humanInputs: Record<string, { text: string; state: "pending" | "conversation" | "correction" }>; humanExecution: boolean; background: Record<string, { sessionID: string; kind: string }>; acceptedArtifact?: string; lateReports?: Record<string, LateReport> };
+export type ReceiptConflict = { delivery: "delivered" | "cancelled"; sequence: number };
+export type NativeHumanReceipt = { aggregateID: string; enqueuedSequence: number; sequence: number; generation?: number; delivery: "queued" | "delivered" | "cancelled"; epoch: string; conflict?: ReceiptConflict };
+export type RootStatusReceipts = {
+  epoch: string;
+  terminalSequence: number;
+  boundary?: { nativeID: string; generation: number; sequence?: number };
+  orphaned: Record<string, { delivery: "delivered" | "cancelled"; sequence: number; epoch: string; conflict?: ReceiptConflict }>;
+  nonHumanIDs?: string[];
+  problem?: string;
+};
+export type Workflow = { schema: typeof SCHEMA; id: string; root: string; directory: string; state: "active" | "stopped" | "closed"; generation: number; sequence: number; objectives: Objective[]; actors: Record<string, Actor>; assignments: Record<string, Assignment>; reviews: Record<string, Review>; concerns: Record<string, Concern>; evidence: Record<string, Evidence>; messages: Record<string, Envelope>; dispatches: Record<string, Dispatch>; cancellations: Record<string, string>; humanInputs: Record<string, { text: string; state: "pending" | "conversation" | "correction"; native?: NativeHumanReceipt }>; humanExecution: boolean; rootStatus?: RootStatusReceipts; background: Record<string, { sessionID: string; kind: string }>; acceptedArtifact?: string; lateReports?: Record<string, LateReport> };
 export function assertCurrent(value: unknown): asserts value is Workflow {
   const w = value as Workflow;
   if (!w || w.schema !== SCHEMA) throw new Error(`Unsupported Rings schema. Expected ${SCHEMA}. Preserve history and start a fresh workflow.`);
@@ -31,6 +41,28 @@ export function assertCurrent(value: unknown): asserts value is Workflow {
   for (const a of Object.values(w.assignments)) if (!Number.isInteger(a.changedAtSequence) || a.changedAtSequence! <= 0) throw new Error("Assignment requires its mutation sequence; old development records are unsupported");
   for (const a of Object.values(w.assignments)) if (a.reworkedAtSequence !== undefined && (!Number.isInteger(a.reworkedAtSequence) || a.reworkedAtSequence <= 0)) throw new Error("Assignment rework requires a valid observation barrier");
   for (const e of Object.values(w.evidence)) if (!Number.isInteger(e.sequence) || e.sequence <= 0) throw new Error("Evidence requires its original observation sequence; old development records are unsupported");
+  const positive = (n: unknown) => Number.isSafeInteger(n) && Number(n) > 0;
+  const validConflict = (c: ReceiptConflict | undefined) => c === undefined || !!c && typeof c === "object" && positive(c.sequence) && ["delivered", "cancelled"].includes(c.delivery);
+  if (w.rootStatus !== undefined) {
+    const s = w.rootStatus;
+    if (!s || typeof s !== "object" || typeof s.epoch !== "string" || !s.epoch || !Number.isSafeInteger(s.terminalSequence) || s.terminalSequence < 0
+      || !s.orphaned || typeof s.orphaned !== "object" || Array.isArray(s.orphaned) || Object.keys(s.orphaned).length > 64) throw new Error("Invalid native root status receipt ledger");
+    if (s.nonHumanIDs !== undefined && (!Array.isArray(s.nonHumanIDs) || s.nonHumanIDs.length > 64 || s.nonHumanIDs.some(id => typeof id !== "string" || !id))) throw new Error("Invalid native non-human receipt exclusions");
+    if (s.boundary !== undefined && (!s.boundary || typeof s.boundary !== "object" || typeof s.boundary.nativeID !== "string" || !s.boundary.nativeID.startsWith("msg_")
+      || !Number.isSafeInteger(s.boundary.generation) || s.boundary.generation < 0 || s.boundary.generation > w.generation
+      || s.boundary.sequence !== undefined && !positive(s.boundary.sequence))) throw new Error("Invalid native Stop boundary receipt");
+    for (const r of Object.values(s.orphaned)) if (!r || typeof r !== "object" || !positive(r.sequence) || !["delivered", "cancelled"].includes(r.delivery) || typeof r.epoch !== "string" || !r.epoch || !validConflict(r.conflict)) throw new Error("Invalid orphaned native input receipt");
+  }
+  for (const input of Object.values(w.humanInputs)) if (input.native !== undefined) {
+    const r = input.native;
+    if (!r || typeof r !== "object" || !w.rootStatus || r.aggregateID !== w.root || !positive(r.enqueuedSequence) || !positive(r.sequence) || r.sequence < r.enqueuedSequence
+      || typeof r.epoch !== "string" || !r.epoch || !["queued", "delivered", "cancelled"].includes(r.delivery) || !validConflict(r.conflict)
+      || r.delivery === "queued" && r.sequence !== r.enqueuedSequence
+      || r.delivery !== "queued" && r.sequence <= r.enqueuedSequence
+      || r.conflict !== undefined && (r.delivery === "queued" || r.conflict.delivery === r.delivery)
+      || r.conflict !== undefined && r.conflict.sequence <= r.enqueuedSequence
+      || r.generation !== undefined && (!Number.isSafeInteger(r.generation) || r.generation < 0 || r.generation > w.generation)) throw new Error("Invalid original-human native delivery receipt");
+  }
 }
 export const revision = (w: Workflow) => w.objectives.at(-1)!.revision;
 export function invariant(w: Workflow): void {
