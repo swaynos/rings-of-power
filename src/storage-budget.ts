@@ -23,6 +23,11 @@ export type StorageStatus = {
   physicalStoreBytes: number; checkpointReserveBytes: number;
   totalBytes: number; freeBytes: number; limits: { storeBytes: number; totalBytes: number; freeBytes: number; overheadBytes: number };
   blocked: boolean; reason?: string; lockPresent: boolean;
+  current: { blocked: boolean; reason?: string };
+  incident?: ResourceIncident;
+};
+export type ResourceIncident = { version: 1; triggeredAt: string; reason: string;
+  measurements?: { freeBytes: number; storeBytes: number; totalBytes: number; checkpointReserveBytes: number };
 };
 const absent = (error: unknown) => (error as NodeJS.ErrnoException).code === "ENOENT";
 function size(path: string): number {
@@ -103,27 +108,42 @@ export class StorageBudget {
     const freeBytes = this.policy.available?.() ?? disk!.bavail * disk!.bsize;
     if (!Number.isSafeInteger(freeBytes) || freeBytes < 0) throw new StorageBlockedError("available disk space is unverified");
     const persisted = ignoreFence ? undefined : boundedText(this.fence);
-    const reason = (!ignoreFence && (this.localFailure || (persisted !== undefined ? persisted || "incomplete resource-fence record; inspect before clearing" : "")))
-      || (mainBytes + 2 * walBytes + sidecarBytes + this.limits.overheadBytes > this.limits.storeBytes ? "per-store allowance exhausted" : "")
+    let incident: ResourceIncident | undefined;
+    let persistedReason = persisted;
+    if (persisted?.startsWith("{")) {
+      try {
+        const value = JSON.parse(persisted) as ResourceIncident;
+        if (value.version !== 1 || typeof value.reason !== "string" || !Number.isFinite(Date.parse(value.triggeredAt))) throw new Error("Invalid resource incident");
+        incident = value; persistedReason = value.reason;
+      } catch { persistedReason = "invalid resource-fence record; inspect before clearing"; }
+    }
+    const currentReason = (mainBytes + 2 * walBytes + sidecarBytes + this.limits.overheadBytes > this.limits.storeBytes ? "per-store allowance exhausted" : "")
       || (totalBytes + this.limits.overheadBytes > this.limits.totalBytes ? "aggregate coordination allowance exhausted" : "")
       || (freeBytes - checkpointReserveBytes < this.limits.freeBytes + this.limits.overheadBytes ? "minimum free disk reserve reached" : "");
+    const reason = (!ignoreFence && (this.localFailure || (persistedReason !== undefined ? persistedReason || "incomplete resource-fence record; inspect before clearing" : ""))) || currentReason;
     return { root: this.root, mainBytes, walBytes, sidecarBytes, physicalStoreBytes: mainBytes + walBytes + sidecarBytes,
       storeBytes: mainBytes + 2 * walBytes + sidecarBytes, checkpointReserveBytes,
-      totalBytes, freeBytes, limits: this.limits, blocked: !!reason, ...(reason ? { reason } : {}), lockPresent: existsSync(this.lock) };
+      totalBytes, freeBytes, limits: this.limits, blocked: !!reason, ...(reason ? { reason } : {}), lockPresent: existsSync(this.lock),
+      current: { blocked: !!currentReason, ...(currentReason ? { reason: currentReason } : {}) }, ...(incident ? { incident } : {}) };
   }
   assertAvailable(): StorageStatus {
     const status = this.status();
-    if (status.blocked) { this.block(status.reason!); throw new StorageBlockedError(status.reason!); }
+    if (status.blocked) { this.block(status.reason!, status); throw new StorageBlockedError(status.reason!); }
     if (status.lockPresent) throw new StorageBlockedError(`write reservation is held: ${this.lock}; inspect its owner`);
     return status;
   }
-  block(reason: string): void {
+  block(reason: string, measurements?: StorageStatus): void {
     // One bounded fence, never a growing incident log. If the disk itself
     // refuses this write, this instance stays blocked and existing durable
     // native admission obligations still prevent replay after reload.
     try {
       const fd = openSync(this.fence, constants.O_WRONLY | constants.O_CREAT | constants.O_EXCL | constants.O_NOFOLLOW, 0o600);
-      try { writeFileSync(fd, reason.slice(0, 1500)); fsyncSync(fd); } finally { closeSync(fd); }
+      try {
+        const status = measurements ?? this.status(true);
+        const incident: ResourceIncident = { version: 1, triggeredAt: new Date().toISOString(), reason: reason.slice(0, 1500),
+          measurements: { freeBytes: status.freeBytes, storeBytes: status.storeBytes, totalBytes: status.totalBytes, checkpointReserveBytes: status.checkpointReserveBytes } };
+        writeFileSync(fd, JSON.stringify(incident)); fsyncSync(fd);
+      } finally { closeSync(fd); }
       this.localFailure = "";
     }
     catch (error) {
@@ -147,7 +167,7 @@ export class StorageBudget {
     try {
       writeFileSync(fd, token);
       const status = this.status(clearing);
-      if (status.blocked) { this.block(status.reason!); throw new StorageBlockedError(status.reason!); }
+      if (status.blocked) { this.block(status.reason!, status); throw new StorageBlockedError(status.reason!); }
       return work(status);
     } finally {
       closeSync(fd);

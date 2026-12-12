@@ -63,6 +63,12 @@ The local repair bounds fallback copies/hashes and history reads to 256 MiB, eac
 
 ### Storage resource fences
 
+For the storage amplification regression, event encoding, independent command
+receipts and native test scope, see [storage and recovery](storage-recovery.md).
+After a lost command response, use `/rings-command-results` to inspect without
+replaying. This TUI path requires the terminal plugin; server-only clients can
+read the native session's `metadata.commandOutcomes`.
+
 The guarded candidate limits each store to 512 MiB and its shared budget domain to 2 GiB. It preserves at least 10 GiB of free space before admitting a protected write. Accounting includes main, WAL and other journal files, plus a full-WAL checkpoint reserve. This reserve prevents another project from spending space that SQLite can still need when it checkpoints or closes. Accounted use is intentionally higher than physical use.
 
 Every protected mutation and lease update takes the same domain file lock. SQLite page limits, disabled cache spill, and conservative main/WAL/index reservations bound the complete transaction. Cooperating processes share the lock; it is never expired or stolen. A stale or unverified owner requires operator inspection, not an automatic retry. Unrelated processes can still consume disk space; this plugin does not reserve the filesystem against other applications.

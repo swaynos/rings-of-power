@@ -32,7 +32,7 @@ test("installed package loads and classifies a real native permission rejection 
         .map((file) => `examples/scenarios/${directory}/${file}`)),
     ...["README.md", "operator-guide.md", "implementation-status.md", "dependency-review.md",
       "writing-guide.md", "work-hierarchy.md", "wizards-and-disputes.md", "coordination.md", "tooling.md",
-      "limitations.md", "scenarios.md"].map((path) => `docs/${path}`),
+      "limitations.md", "scenarios.md", "storage-recovery.md"].map((path) => `docs/${path}`),
   ];
   assert.deepEqual(info.files.map((file: { path: string }) => file.path).sort(), expected.sort(),
     "The package must contain only the current runtime, example, and documentation");
@@ -43,7 +43,8 @@ test("installed package loads and classifies a real native permission rejection 
   await mkdir(directory); await mkdir(config);
   const installed = join(prefix, "node_modules", "rings-of-power");
   assert.deepEqual(JSON.parse(await readFile(join(installed, "package.json"), "utf8")).exports,
-    { ".": "./dist/src/plugin.js", "./tui": "./dist/src/tui.js", "./rpc": "./dist/src/rpc.js" });
+    { ".": "./dist/src/plugin.js", "./tui": "./dist/src/tui.js", "./rpc": "./dist/src/rpc.js",
+      "./commands": "./dist/src/command-outcome.js", "./command-view": "./dist/src/command-view.js" });
   await Effect.runPromise(Effect.scoped(Effect.gen(function*(): Effect.fn.Return<void, unknown, Scope.Scope> {
     const host = yield* OpenCode.create<never>({
       app: { version: "2.4.3" }, database: { path: join(root, "opencode.db") },

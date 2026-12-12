@@ -6,6 +6,7 @@ import { pathToFileURL } from "node:url";
 import { createHash } from "node:crypto";
 import { assertCurrent, invariant, SCHEMA, type Workflow } from "./schema.js";
 import { StorageBudget, StorageBlockedError, type StoragePolicy } from "./storage-budget.js";
+import { decodeEvent, encodeEvent } from "./event-record.js";
 export { StorageBudget, StorageBlockedError } from "./storage-budget.js";
 
 function validateStoreContract(probe: DatabaseSync) {
@@ -193,7 +194,8 @@ export class Store {
     this.budget.pageAllowance(status, pageSize, pageCount);
   }
   clearResources(): void {
-    if (this.ids().some(id => this.get(id)!.state === "active")) throw new StorageBlockedError("Stop active workflows in this store before clearing the resource fence; unrecorded native inputs must not silently resume commitments");
+    const active = this.list().filter(w => w.state === "active");
+    if (active.length) throw new StorageBlockedError(`Stop active workflows in this store before clearing the resource fence: ${active.map(w => `${w.id} (owning root ${w.root})`).join(", ")}; unrecorded native inputs must not silently resume commitments`);
     this.budget?.clear(); this.assertResources();
   }
   recoverResourceStop<A>(work: () => A): A { return this.budget ? this.budget.recoverStop(work) : work(); }
@@ -256,12 +258,14 @@ export class Store {
     try {
       const old = this.get(id);
       if (this.db.prepare("SELECT 1 FROM events WHERE workflow=? AND operation=?").get(id, operation)) { this.db.exec("COMMIT"); return old!; }
+      const previous = old ? JSON.stringify(old) : undefined;
+      const sequence = old?.sequence ?? 0;
       const state = apply(old);
       if (!state) { this.db.exec("COMMIT"); return; }
-      state.sequence = (old?.sequence ?? 0) + 1; invariant(state);
+      state.sequence = sequence + 1; invariant(state);
       const body = JSON.stringify(state);
       if (Buffer.byteLength(body) > storeLimits.recordBytes) throw new StoreResourceError(`workflow record exceeds ${storeLimits.recordBytes} bytes`);
-      this.db.prepare("INSERT INTO events VALUES (?,?,?,?)").run(id, state.sequence, operation, body);
+      this.db.prepare("INSERT INTO events VALUES (?,?,?,?)").run(id, state.sequence, operation, encodeEvent(previous, body, sequence));
       this.fault?.("after-event");
       this.db.prepare("INSERT INTO workflows VALUES (?,?) ON CONFLICT(id) DO UPDATE SET body=excluded.body").run(id, body);
       const sessions = new Set([
@@ -286,7 +290,8 @@ export class Store {
   *iterateEvents(id: string, limits: { maxBytes?: number; maxMillis?: number; through?: number } = {}): Generator<{ seq: number; operation: string; body: string }> {
     const maxBytes = limits.maxBytes ?? storeLimits.historyBytes; const maxMillis = limits.maxMillis ?? storeLimits.millis;
     if (!Number.isSafeInteger(maxBytes) || maxBytes < 0 || !Number.isFinite(maxMillis) || maxMillis <= 0) throw new Error("Invalid history read budget");
-    const deadline = Date.now() + maxMillis; let bytes = 0;
+    const deadline = Date.now() + maxMillis; let bytes = 0, sequence = 0;
+    let previous: string | undefined;
     const rows = this.db.prepare("SELECT seq,operation,octet_length(body) AS bytes FROM events WHERE workflow=? AND seq<=? ORDER BY seq").iterate(id, limits.through ?? Number.MAX_SAFE_INTEGER);
     try {
       for (const entry of rows) {
@@ -294,7 +299,14 @@ export class Store {
         if (Date.now() > deadline || row.bytes > storeLimits.recordBytes || bytes + row.bytes > maxBytes) throw new StoreResourceError("history read budget exceeded; history proof is incomplete");
         const value = this.db.prepare("SELECT CASE WHEN octet_length(body)<=? THEN body END AS body FROM events WHERE workflow=? AND seq=?").get(storeLimits.recordBytes, id, row.seq) as { body: string | null } | undefined;
         if (!value || value.body === null) throw new StoreResourceError("history record unavailable within the record limit");
-        bytes += row.bytes; yield { seq: row.seq, operation: row.operation, body: value.body };
+        if (row.seq !== sequence + 1) throw new Error("Event sequence gap");
+        const body = decodeEvent(previous, value.body, row.seq);
+        if (Buffer.byteLength(body) > storeLimits.recordBytes || bytes + Buffer.byteLength(body) > maxBytes || Date.now() > deadline)
+          throw new StoreResourceError("history read budget exceeded; history proof is incomplete");
+        const state: unknown = JSON.parse(body); assertCurrent(state); invariant(state);
+        if (state.sequence !== row.seq || state.id !== id) throw new Error("Event identity or sequence mismatch");
+        previous = body; sequence = row.seq;
+        bytes += Buffer.byteLength(body); yield { seq: row.seq, operation: row.operation, body };
       }
     } finally { rows.return?.(); }
   }

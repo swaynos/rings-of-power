@@ -226,6 +226,8 @@ You stay in command of the council at every point:
 - `/rings-council` — inspect council state without a model call (also available
   in the TUI as **Inspect Rings council**).
 - `/rings-doctor` — check configuration and lifecycle diagnostics.
+- `/rings-command-results` — inspect saved command outcomes without executing
+  the session or repeating recovery (TUI plugin).
 - `/rings-stop` — fence new commitments and request native interruption.
 - `/rings-correct <text>` — apply an immediate material correction to active work.
 - `/rings-resume` — explicitly authorize resuming after reconciliation.

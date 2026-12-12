@@ -7,7 +7,9 @@
   "exports": {
     ".": "./dist/src/plugin.js",
     "./tui": "./dist/src/tui.js",
-    "./rpc": "./dist/src/rpc.js"
+    "./rpc": "./dist/src/rpc.js",
+    "./commands": "./dist/src/command-outcome.js",
+    "./command-view": "./dist/src/command-view.js"
   },
   "files": [
     "dist/src/**",
@@ -30,6 +32,7 @@
     "test:integration": "npm run build && npm run test:integration:built",
     "test:shared-smoke": "npm run build && npm run test:shared-smoke:built",
     "test:native-stop": "npm run build && python3 integration/native-stop.py",
+    "test:native-recovery": "npm run build && python3 integration/native-recovery.py",
     "verify": "npm run build && npm run test:unit:built && npm run test:integration:built && npm run pack:check",
     "pack:check": "npm pack --dry-run"
   },
