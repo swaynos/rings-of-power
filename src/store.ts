@@ -120,8 +120,19 @@ export function preflightExistingStore(path: string, openReadonly: (path: string
   });
 }
 
-/** Bounded metadata only. Never inspect bodies, dump environment, or propose a
- * replacement shared statePath when a failed open has preserved its history. */
+/** Bounded read-only validation of an existing store remains available while a
+ * durable resource fence blocks managed writes. It takes the same domain
+ * reservation and enforces current resource health; only the persisted fence
+ * is ignored, exactly as clear/recoverStop do for explicit human recovery. */
+export function fencedReadOnlyValidation<A>(budget: StorageBudget, path: string, work: () => A): A {
+  return budget.exclusive(status => {
+    const bytes = Number(lstatSync(path).size);
+    if (bytes > storeLimits.copyBytes || status.freeBytes - bytes < budget.limits.freeBytes + budget.limits.overheadBytes)
+      throw new StoreResourceError("cold-store private copy cannot fit within the free-space reserve");
+    return work();
+  }, true);
+}
+
 export function storeOpenDiagnostic(path: string, error: unknown): string {
   const sizes = ["", "-wal", "-shm"].map(suffix => {
     try { const stat = lstatSync(path + suffix); return `${suffix || "main"}=${stat.isFile() ? stat.size + " bytes" : "not a regular file"}`; }
@@ -151,12 +162,7 @@ export class Store {
       catch (error) { if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error; }
       // Validate without mutating an existing database's journal or permissions.
       if (!created && existsSync(path)) {
-        recheck = preflightExistingStore(path, undefined, { fallback: work => this.budget!.exclusive(status => {
-          const bytes = Number(lstatSync(path).size);
-          if (bytes > storeLimits.copyBytes || status.freeBytes - bytes < this.budget!.limits.freeBytes + this.budget!.limits.overheadBytes)
-            throw new StoreResourceError("cold-store private copy cannot fit within the free-space reserve");
-          return work();
-        }) });
+        recheck = preflightExistingStore(path, undefined, { fallback: work => fencedReadOnlyValidation(this.budget!, path, work) });
       }
     }
     recheck?.();

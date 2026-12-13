@@ -1,10 +1,11 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { DatabaseSync } from "node:sqlite";
-import { chmodSync, copyFileSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, statSync, symlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, copyFileSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
-import { Store, preflightExistingStore } from "../src/store.js";
+import { Store, StorageBudget, StorageBlockedError, fencedReadOnlyValidation, preflightExistingStore } from "../src/store.js";
 
 const artifacts = join(process.cwd(), ".artifacts/local-store-repair-analysis");
 mkdirSync(artifacts, { recursive: true });
@@ -196,4 +197,32 @@ test("non-WAL/corrupt images and private-copy open failures cannot authorize wri
     throw error;
   }), value => value === error);
   assert.equal(existsSync(copyDirectory), false);
+});
+
+test("CANTOPEN private validation remains available while a durable resource fence blocks managed writes", () => {
+  const source = fixture();
+  const root = mkdtempSync(join(tmpdir(), "rings-fenced-readonly-"));
+  try {
+    const path = join(root, "council.sqlite");
+    copyFileSync(source, path);
+    const budget = new StorageBudget(path, { root, storeBytes: 1024 ** 3, totalBytes: 2 * 1024 ** 3, freeBytes: 0, overheadBytes: 65536 });
+    budget.block("rehearsed durable fence");
+    assert.ok(existsSync(budget.fence));
+    assert.throws(() => budget.assertAvailable(), StorageBlockedError);
+    let validations = 0;
+    const failing = readonlyFailure(path);
+    const recheck = preflightExistingStore(path, failing.open, {
+      fallback: work => fencedReadOnlyValidation(budget, path, () => { validations++; return work(); }),
+    });
+    assert.equal(typeof recheck, "function");
+    recheck!();
+    assert.equal(validations, 1, "fallback performs the bounded private validation");
+    assert.equal(failing.copies.length, 1);
+    // Read-only validation does not clear or weaken the fence for managed writes.
+    assert.throws(() => budget.assertAvailable(), StorageBlockedError);
+    // Explicit human recovery clears only through the healthy budget.
+    budget.clear();
+    assert.equal(existsSync(budget.fence), false);
+    budget.assertAvailable();
+  } finally { rmSync(root, { recursive: true, force: true }); }
 });
