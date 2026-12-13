@@ -2,6 +2,10 @@
 
 ## Installation and inspection
 
+The autonomous-council repair adds an explicit stopped-root upgrade and native
+answer import. Follow [autonomous decisions and recovery](autonomous-council.md)
+when installing it for an existing session. Installation does not authorize resume.
+
 This checkout targets OpenCode **2.4.3** with exact package dependencies. The scoped local reliability checks cover native SDK regressions, actual Bun storage/input receipts, terminal Stop, and watcher-only replacement with unrelated work in progress. The recorded prior full native-contract version remains **2.4.5**. Doctor distinguishes those scopes; neither establishes current paid-model release acceptance. Other V2 versions are not proven by the broad version check.
 
 Merge configuration; do not replace unrelated settings, permissions, models, or plugin entries. The server and terminal plugin lists must select the intended package. Verify available model IDs. Preserve the selected Ash Sol max, owner Terra high, and Wizard Sol max settings rather than copying conflicting sample values over them.
@@ -51,7 +55,7 @@ If admission remains in flight, the previous host outcome is unverifiable, or no
 
 ## Cutover and records
 
-Identify existing workflows and finish or stop them deliberately. The candidate supports only its current schema and invariants, with no automatic migration. Preserve unsupported legacy or development records for inspection. Do not rewrite their fields to satisfy new assertions.
+Identify existing workflows and finish or stop them deliberately. Schema-1 history stays readable. The optional decisions contract requires explicit stopped-root `/rings-upgrade`, not automatic migration; see [autonomous recovery](autonomous-council.md). Preserve unsupported legacy or development records for inspection. Do not rewrite their fields to satisfy new assertions.
 
 Rollback means restoring the earlier package and configuration with its own state. Do not point an older release at the candidate's store. Consult `implementation-status.md` for actual acceptance and cutover evidence; this guide is not that evidence.
 

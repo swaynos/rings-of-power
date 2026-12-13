@@ -94,8 +94,10 @@ for (const [label, S, wrap] of [["same-copy", Schema, toolInput], ["cross-copy",
   });
 }
 
-test("all sixteen typed Rings declarations, including direct control, use the input adapter", async () => {
+test("all typed Rings declarations, including native decision tools, use the input adapter", async () => {
   const plugin = await readFile(join(process.cwd(), "src/plugin.ts"), "utf8");
-  assert.equal((plugin.match(/input: toolInput\(Schema\.Struct\(/g) ?? []).length, 16);
+  assert.equal((plugin.match(/input: toolInput\(/g) ?? []).length, 22);
+  assert.match(plugin, /name: "decision_ask"[\s\S]*?input: toolInput\(Schema\.Struct/);
+  assert.match(plugin, /name: "decision_open"[\s\S]*?input: toolInput\(decisionInput\)/);
   assert.doesNotMatch(plugin, /input: Schema\.Struct\(/);
 });

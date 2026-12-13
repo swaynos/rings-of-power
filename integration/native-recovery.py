@@ -69,13 +69,23 @@ export default Plugin.define({id:"general-recovery-fixture",effect:ctx=>Effect.g
   yield* ctx.session.hook("context",()=>Effect.die(new Error("FIXTURE_CONTEXT_FAILED")));
   yield* ctx.rpc.register(rpc,{inspect:()=>Effect.sync(()=>{
     const store=new Store(statePath);
-    try{return {text:JSON.stringify(store.list().map(w=>({id:w.id,root:w.root,state:w.state,dispatches:w.dispatches})))}}finally{store.close()}
+    try{return {text:JSON.stringify(store.list().map(w=>({id:w.id,root:w.root,state:w.state,dispatches:w.dispatches,actors:w.actors,coordination:w.coordination})))}}finally{store.close()}
   })});
   yield* ctx.command.transform(native=>{
     const editor=outcomeEditor(ctx.session,native);
     editor.add({name:"probe-success",description:"General recovery receipt",execute:()=>Effect.succeed("RECOVERY_SUCCEEDED")});
     editor.add({name:"probe-refusal",description:"Expected refusal",execute:()=>Effect.fail(new Error("Stop owner=fixture-root first"))});
     editor.add({name:"probe-defect",description:"Unexpected defect",execute:()=>Effect.die(new Error("PRIVATE_FIXTURE_DETAIL"))});
+    editor.add({name:"probe-seed-legacy",description:"Private upgrade fixture only",execute:({sessionID})=>Effect.sync(()=>{
+      const store=new Store(statePath);
+      try{
+        const engine=new Engine(store);
+        const w=engine.start(sessionID,ctx.location.directory,{source:"private-native-upgrade-fixture",text:"Retain the existing root",interpretation:"Test additive upgrade",constraints:"No model requests",acceptance:"Same root and actors"},"legacy-seed");
+        engine.stop(w.id,"private-legacy-stop");
+        store.change(w.id,"private-old-contract",s=>{delete s.coordination;return s});
+        return "Private historical fixture seeded";
+      }finally{store.close()}
+    })});
     editor.add({name:"probe-seed",description:"Private test fixture only",execute:({sessionID})=>Effect.sync(()=>{
       const store=new Store(statePath);
       try{
@@ -265,6 +275,26 @@ try:
     assert requests == [], requests
     assert inspect()[0] == stopped
     assert session(sid).get("tokens", {}).get("input", 0) == 0
+    # Actual CLI/Bun upgrade path, separate from the SDK/Node receipt test.
+    status, created = api("POST", "/api/session", dict(title="UpgradeFixture", agent="ash-nazg",
+              model=dict(providerID="counter", id="counter"), location=dict(directory=str(BASE / "project"))))
+    assert status == 200, created
+    legacy_sid = created["data"]["id"]
+    assert command(legacy_sid, "probe-seed-legacy")[0] == 204
+    historical = next(w for w in inspect() if w["root"] == legacy_sid)
+    assert "coordination" not in historical
+    assert command(legacy_sid, "rings-stop")[0] == 204
+    stopped_legacy = next(w for w in inspect() if w["root"] == legacy_sid)
+    assert stopped_legacy["state"] == "stopped"
+    assert command(legacy_sid, "rings-upgrade")[0] == 204
+    upgraded = next(w for w in inspect() if w["root"] == legacy_sid)
+    assert upgraded["coordination"]["version"] == 1, receipt(legacy_sid, "rings-upgrade")
+    assert upgraded["actors"] == historical["actors"] and upgraded["id"] == historical["id"]
+    assert upgraded["state"] == "stopped"
+    assert command(legacy_sid, "rings-upgrade")[0] == 204
+    assert next(w for w in inspect() if w["root"] == legacy_sid) == upgraded
+    assert requests == [], requests
+    checks.append("actual Bun stopped-root additive upgrade, same identities, idempotence and zero inference")
     passed = True
     print(json.dumps(dict(passed=True, version=info["version"], checks=checks, providerRequests=0, artifacts=str(BASE))))
 finally:

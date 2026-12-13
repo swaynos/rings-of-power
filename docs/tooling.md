@@ -2,6 +2,10 @@
 
 State-changing tools use the `rings` namespace. Identity and role checks derive from the calling native session, not an actor name supplied by the model. The source definitions are in `src/plugin.ts`, `src/engine.ts`, and `src/schema.ts`.
 
+- `decision_open`, `decision_resolve`, `decision_reopen`: GM-owned versioned decision lifecycle.
+- `decision_ask`: direct native Ash-only question for one registered human-owned decision; structured native answer provenance is stored automatically.
+- `investigate`: direct GM intake of a concrete execution ambiguity/dispute for a fresh Wizard.
+- `supersede`: preserve an unsuccessful quiescent assignment while linking its obligation to a current replacement.
 - `start`: create one workflow from original human input in the original Ash-nazg session.
 - `status`: read current coordination records without dispatch or resume.
 - `human_input`: classify a pending original source as conversation or correction. Corrections name affected assignments, or `[*]` for conservative invalidation.

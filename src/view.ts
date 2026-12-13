@@ -1,3 +1,5 @@
+import { decisionSummary } from "./decisions.js";
+import { authority } from "./native-lifecycle.js";
 import { revision, type Workflow } from "./schema.js";
 /** Rebuilt from authoritative records at each native context preparation.
  * Bounded summaries orient a compacted actor; they do not replace full source
@@ -8,14 +10,14 @@ export function coordinationDigest(w: Workflow, actorID: string): string {
     .sort((a, b) => (b.changedAtSequence ?? 0) - (a.changedAtSequence ?? 0) || a.id.localeCompare(b.id));
   const tasks = related.slice(0, 12).map(t => ({
     id: t.id, actor: t.actor, owner: t.owner, state: t.state, revision: t.revision,
-    changedAtSequence: t.changedAtSequence, objective: t.objective.slice(0, 400),
+    supersededBy: t.supersededBy, decisions: t.decisions, scopeVersion: t.scopeVersion, changedAtSequence: t.changedAtSequence, objective: t.objective.slice(0, 400),
     evidence: t.evidence.slice(-8),
   }));
   const evidence = Object.values(w.evidence).sort((a, b) => b.sequence - a.sequence || a.id.localeCompare(b.id)).slice(0, 8)
     .map(e => ({ id: e.id, reporter: e.reporter, revision: e.revision, result: e.result, identity: e.identity.slice(0, 200), sequence: e.sequence }));
   return `Authoritative Rings digest (recomputed, not a compaction summary): ${JSON.stringify({
     workflow: w.id, event: w.sequence, generation: w.generation, revision: revision(w), state: w.state,
-    actor: actorID, assignment: actor?.assignment ?? null,
+    authority: authority(w, actorID), decisions: decisionSummary(w), actor: actorID, assignment: actor?.assignment ?? null,
     originalHumanSources: w.objectives.slice(-3).map(o => ({ source: o.source, revision: o.revision })),
     pendingHumanSources: Object.entries(w.humanInputs).filter(([, i]) => i.state === "pending").map(([source]) => source),
     assignments: tasks, omittedAssignments: Math.max(0, related.length - tasks.length), recentEvidence: evidence,
@@ -24,6 +26,7 @@ export function coordinationDigest(w: Workflow, actorID: string): string {
 export function council(w: Workflow): string {
   const lines = [`## Rings Council: ${w.state}`, `Workflow: ${w.id} · schema ${w.schema} · objective ${revision(w)} · event ${w.sequence}`, "", `Objective: ${w.objectives.at(-1)!.text}`, "", "### Participants"];
   for (const a of Object.values(w.actors)) lines.push(`- ${a.id} (${a.role}): ${a.sessionID ? `[session](opencode://session/${a.sessionID})` : "not yet dispatched"}`);
+  lines.push("", "### Decisions", JSON.stringify(w.coordination ?? { upgradeRequired: true }), "", "### Authority", JSON.stringify(Object.fromEntries(Object.keys(w.actors).map(id => [id, authority(w, id)]))));
   lines.push("", "### Outcomes");
   for (const a of Object.values(w.assignments)) lines.push(`- ${a.id}: ${a.state} — ${a.objective}; evidence: ${a.evidence.join(", ") || "none"}`);
   lines.push("", "### Reviews");

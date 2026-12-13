@@ -4,6 +4,7 @@ import { PermissionPolicy } from "@opencode/core/permission/policy";
 import type { Store } from "./store.js";
 import { envelopeContentHash, revision, type Dispatch, type Envelope, type Workflow } from "./schema.js";
 import { stable } from "./engine.js";
+import { assignmentReady } from "./decisions.js";
 
 export const noPending = (w: Workflow) => !Object.values(w.humanInputs).some(i => i.state === "pending");
 export const actorMode = (w: Workflow, id: string): "active" | "readonly" | "fenced" => {
@@ -17,13 +18,30 @@ export const actorMode = (w: Workflow, id: string): "active" | "readonly" | "fen
     if (Object.values(w.dispatches).some(d => d.actor === actor!.id && d.state === "uncertain")) return "fenced";
     if (actor.assignment) {
       const task = w.assignments[actor.assignment];
-      if (!task || task.revision !== revision(w) || ["stale", "blocked"].includes(task.state)) return "fenced";
+      if (!task || task.revision !== revision(w) || task.supersededBy || !assignmentReady(w, task) || ["stale", "blocked"].includes(task.state)) return "fenced";
       if (["reported", "accepted"].includes(task.state)) mode = "readonly";
     }
     actor = w.actors[actor.parent];
   }
   return mode;
 };
+export function authority(w: Workflow, id: string) {
+  const actor = w.actors[id];
+  const pendingInput = Object.values(w.humanInputs).some(i => i.state === "pending");
+  const mode = w.state === "stopped" && id === "ash" ? "readonly" : w.state !== "active" || pendingInput && id !== "ash" ? "fenced" : actorMode(w, id);
+  const chain: Array<{ actor: string; assignment?: string; state?: string; supersededBy?: string; cancellation?: string }> = [];
+  let current = actor; const seen = new Set<string>();
+  while (current && !seen.has(current.id)) {
+    seen.add(current.id); chain.push({ actor: current.id, assignment: current.assignment, supersededBy: current.assignment ? w.assignments[current.assignment]?.supersededBy : undefined, state: current.assignment ? w.assignments[current.assignment]?.state : undefined, cancellation: current.sessionID ? w.cancellations[current.sessionID] : undefined });
+    current = w.actors[current.parent];
+  }
+  const roleActions = actor?.role === "game-master" ? ["plan", "assign", "accept_assignment", "rework", "supersede", "investigate", "decision_open", "decision_resolve", "decision_reopen", "disposition", "evidence", "message", "concern_response", "continue", "accept"]
+    : actor?.role === "ash-nazg" ? ["message", "human_input", "concern_response", "rings_decision_ask", "continue"]
+    : actor?.role === "owner" ? ["assign", "evidence", "result", "accept_assignment", "rework", "supersede", "message", "concern_response", "continue"]
+    : ["worker", "wizard"].includes(actor?.role ?? "") ? ["evidence", "result", "message", "concern_response"] : ["evidence", "review_result", "message", "concern_response"];
+  const actions = ["status", ...(w.state !== "active" ? id === "ash" ? ["human_input"] : [] : pendingInput ? id === "ash" ? ["human_input"] : [] : mode === "active" ? roleActions : mode === "readonly" ? ["message"] : [])];
+  return { actor: id, mode, chain, actions, limits: "Rings eligibility only; native profile/session permissions remain binding.", next: w.state !== "active" ? `Workflow is ${w.state}; inspect without execution. Only explicit human /rings-resume can resume stopped work; closed acceptance remains immutable.` : pendingInput ? "Original Ash must classify pending original input; no new commitments yet." : mode === "active" ? "Use typed coordination within your role. A reported CHILD does not fence you. GM accepts/reworks/supersedes owned reports; do not ask Ash to restore authority." : mode === "readonly" ? "Reported/accepted own or ANCESTOR assignment restricts artifacts; ask its owner for rework if needed." : "Inspect the identified assignment, decision dependency, cancellation or uncertain admission; use its supported reconciliation, never replay." };
+}
 export const authorizedActor = (w: Workflow, id: string) => actorMode(w, id) === "active";
 export const readOnlyTool = (name: string) => ["read", "grep", "glob", "rings_control"].includes(name);
 export const readOnlyPermission = (action: string) => ["read", "grep", "glob"].includes(action);

@@ -174,6 +174,18 @@ remain advisory; they inform decisions without altering permissions.
 See [Wizards and disputes](docs/wizards-and-disputes.md) for a walkthrough of a
 dispute, investigation, and revision when new evidence arrives.
 
+## Autonomous coordination
+
+GM owns ordinary execution judgment. It can register a concrete unresolved
+execution question directly for a Wizard; an Elven concern is not required.
+Human-reserved choices use one versioned decision and one Ash-only native
+question. Pending decisions hold dependent work, not the entire council.
+Native answer receipts, scope-changing rework and assignment supersession are
+recorded transitions, not participant prose. Existing sessions have an explicit
+stopped-root upgrade and answer-import path; no history reset is required.
+See [autonomous decisions and recovery](docs/autonomous-council.md) for tools,
+limits and installation instructions.
+
 ## How the council keeps evidence honest
 
 - **Fresh proof required:** Assignments are accepted with current passing

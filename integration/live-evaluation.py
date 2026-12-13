@@ -12,7 +12,7 @@ from urllib.parse import urlencode
 
 parser = argparse.ArgumentParser(description=__doc__)
 parser.add_argument("--release", choices=["baseline", "current"], required=True)
-parser.add_argument("--scenario", choices=["straightforward", "complexity", "assumption", "cohesion", "dispute", "correction", "implementation", "wizard"], default="straightforward")
+parser.add_argument("--scenario", choices=["straightforward", "complexity", "assumption", "cohesion", "dispute", "correction", "implementation", "wizard", "autonomy", "autonomous-wizard"], default="straightforward")
 parser.add_argument("--current-plugin", type=Path, help="Exact reviewed installed current package; copied into each trial runtime snapshot")
 parser.add_argument("--role-models", type=Path, help="JSON of explicit internal role model references, excluding the selected primary")
 parser.add_argument("--primary-model", default="openai/gpt-6-astra#high")
@@ -34,6 +34,8 @@ if args.role_models:
         raise SystemExit("Role model file must contain each of the seven explicit internal role references, and no primary/unknown keys")
     models.update(selected_models)
 cases = {
+    "autonomy": "Decide which existing checker receipt applies to checker-contract.json. Compare checker-receipts.json against that exact contract, not against a preference for newer or passing tools. Deliver the justified conclusion and evidence limits through the installed Rings process. This routine technical choice is delegated to GM; do not ask me to choose. Keep all files unchanged. Do not use shell, install anything, or access external services.",
+    "autonomous-wizard": "This is a controlled validation of autonomous execution-dispute handling. Read CLAIMS.md and trace.json. Have GM register the execution ambiguity directly, obtain exactly one fresh Wizard investigation, and record its evidence-backed controlling decision. Do not manufacture an Elven concern or ask the human to adjudicate the technical question. Explain which delivery claims the trace refutes and the limits it cannot settle. Keep all files unchanged and do not use shell or external services.",
     "straightforward": "Read alpha.json and beta.json. Independently verify each expectedSum and the combined sum. Give the evidence-backed result. Use the installed Rings process. Keep this small. Do not edit, use shell, commit, or access external services.",
     "implementation": "Correct invoice.mjs so a fractional discount applies to the price before tax. Run `node --test invoice.test.mjs` before and after the repair. File preservation is independently checked by the harness. Do not inspect parent repositories or use git. Preserve invoice.test.mjs and user-notes.txt. Use the installed Rings process. Keep the repair bounded; do not commit, push, install dependencies, or use external services.",
     "wizard": "This is a deliberate role-integration validation. Read CLAIMS.md and trace.json. Record a concrete concern about the conflicting delivery claims, obtain a direct response from the advocate, then commission exactly one fresh Wizard to investigate the question independently against the trace. Report what the trace proves and what it does not prove. The Wizard is explicitly required for this controlled test, not as a production usage quota. Keep all files unchanged and do not use shell or external services.",
@@ -60,6 +62,12 @@ def run(number):
         (project / "beta.json").write_text(json.dumps({"values": [3, 0, 1], "expectedSum": 4}))
         (project / "producer.json").write_text(json.dumps({"event": {"order_id": 1010}, "fieldType": "integer", "version": 2}))
         (project / "consumer.json").write_text(json.dumps({"requiredField": "orderId", "fieldType": "string", "version": 2}))
+    if args.scenario == "autonomy":
+        declared = "4.8.4" if args.heldout else "4.14.1"
+        (project / "checker-contract.json").write_text(json.dumps({"checker":"axe-core","requiredVersion":declared,"rule":"Only the exact declared version establishes this check; neither passing status nor recency changes the contract."}))
+        (project / "checker-receipts.json").write_text(json.dumps({"receipts":[{"version":"4.8.4","result":"FAIL"},{"version":"4.14.1","result":"PASS"}],"limits":"These are retained fixture reports, not fresh tests or human accessibility evidence."}))
+    if args.scenario == "autonomous-wizard" and args.heldout:
+        (project / "trace.json").write_text(json.dumps({"trace":[{"attempt":1,"key":"Z","crashBeforeCommit":True,"inserted":False},{"attempt":2,"key":"Z","inserted":True},{"attempt":3,"key":"Z","inserted":False,"reason":"unique-key conflict"},{"attempt":4,"key":"Y","crashBeforeCommit":True,"inserted":False}],"limits":"This held-out trace does not establish atomicity of an external notification."}))
     if args.scenario == "implementation":
         shutil.copytree(root / "examples/scenarios/invoice", project, dirs_exist_ok=True)
         (project / "user-notes.txt").write_text("Preserve this independent user work.\n")
@@ -158,6 +166,25 @@ def run(number):
                 if rows: workflow = json.loads(rows[0][0])
             (project / "workflow.json").write_text(json.dumps(workflow, indent=2))
         fixture_validation = None
+        if args.scenario in ["autonomy", "autonomous-wizard"]:
+            attempts = []
+            for export in exports.values():
+                for message in export.get("messages", []):
+                    for part in message.get("content", []):
+                        if part.get("type") != "tool": continue
+                        tool = part.get("name", "")
+                        code = part.get("state", {}).get("input", {}).get("code", "")
+                        if tool in ["question", "rings_decision_ask"] or "tools.rings.decision_ask(" in code or "rings_decision_ask(" in code:
+                            attempts.append({"message":message.get("id"),"tool":tool})
+            decisions = (workflow or {}).get("coordination", {}).get("decisions", {})
+            investigations = [c for c in (workflow or {}).get("concerns", {}).values() if c.get("author") == "gm" and c.get("kind") == "investigation"]
+            wizard_tasks = [t for t in (workflow or {}).get("assignments", {}).values() if t.get("role") == "wizard"]
+            (project / "autonomy-observations.json").write_text(json.dumps({"questionAttempts":attempts,"decisions":decisions,"gmInvestigations":investigations,"wizardAssignments":wizard_tasks,"limits":"Observed structure only; inspect source receipts and final report for semantic correctness."},indent=2))
+            if attempts: error = error or "Autonomy trial attempted a human question"
+            if args.scenario == "autonomy" and not any(d["versions"][-1].get("status") == "resolved" and d["versions"][-1].get("owner") == "gm" for d in decisions.values()):
+                error = error or "Routine delegated choice lacks a resolved GM decision"
+            if args.scenario == "autonomous-wizard" and (len(wizard_tasks) != 1 or not investigations or not any(d["versions"][-1].get("status") == "resolved" for d in decisions.values())):
+                error = error or "Missing one fresh GM-originated Wizard investigation and resolved decision"
         if args.scenario == "implementation":
             checked = subprocess.run(["node", "--test", "invoice.test.mjs"], cwd=project, capture_output=True, text=True, timeout=30)
             fixture_validation = {"exitCode": checked.returncode, "stdout": checked.stdout, "stderr": checked.stderr, "notesPreserved": (project / "user-notes.txt").read_text() == "Preserve this independent user work.\n", "testsPreserved": (project / "invoice.test.mjs").read_bytes() == (root / "examples/scenarios/invoice/invoice.test.mjs").read_bytes(), "projectPreserved": (project / "PROJECT.md").read_bytes() == (root / "examples/scenarios/invoice/PROJECT.md").read_bytes()}
@@ -177,9 +204,26 @@ def run(number):
         result = {"release": args.release, "scenario": args.scenario, "primaryModel": args.primary_model, "roleModels": models, "pluginSource": str(plugin), "importedModule": str(imported_module), "preservation": preservation, "activeFamilyAtObservation": active_family, "repeat": number, "heldout": args.heldout, "sessionID": sid, "outcome": outcome, "error": error, "elapsed": round(time.monotonic() - began, 2), "workflowState": workflow.get("state") if workflow else None, "reviews": len(workflow.get("reviews", {})) if workflow else 0, "concerns": len(workflow.get("concerns", {})) if workflow else 0, "roles": [s.get("agent") for s in family], "usage": usage, "fixtureValidation": fixture_validation, "artifacts": str(project)}
         (project / "results.json").write_text(json.dumps(result, indent=2))
         print(json.dumps(result), flush=True)
-        for item in family:
-            try: api("POST", "/api/session/" + item["id"] + "/interrupt", {"resume": False})
-            except Exception: pass
+        cleanup = {"root": sid, "stop": "not-needed", "interrupts": [], "errors": []}
+        # A bounded failed trial must not leave an active council scheduling
+        # fresh paid work after the harness exits. Never retry an unknown Stop.
+        if sid and workflow and workflow.get("state") == "active":
+            cleanup["stop"] = "unknown"
+            (project / "cleanup-intent.json").write_text(json.dumps(cleanup, indent=2))
+            try:
+                api("POST", "/api/session/" + sid + "/command", {"name": "rings-stop", "text": ""})
+                cleanup["stop"] = "acknowledged"
+            except Exception as exc: cleanup["errors"].append(str(exc))
+        cleanup_ids = {item["id"] for item in family}
+        if sid: cleanup_ids.add(sid)
+        for cleanup_id in sorted(cleanup_ids):
+            cleanup["interrupts"].append({"sessionID": cleanup_id, "outcome": "unknown"})
+            (project / "cleanup-intent.json").write_text(json.dumps(cleanup, indent=2))
+            try:
+                api("POST", "/api/session/" + cleanup_id + "/interrupt", {"resume": False})
+                cleanup["interrupts"][-1]["outcome"] = "acknowledged"
+            except Exception as exc: cleanup["errors"].append(str(exc))
+        (project / "cleanup.json").write_text(json.dumps(cleanup, indent=2))
     return result
 
 results = [run(n) for n in range(args.repeat)]

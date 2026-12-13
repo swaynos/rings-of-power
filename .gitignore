@@ -9,6 +9,7 @@ dist/
 
 *.md
 !README.md
+!VALIDATION-autonomous-council.md
 
 !docs/*.md
 !examples/scenarios/*/PROJECT.md

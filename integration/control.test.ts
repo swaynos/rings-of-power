@@ -223,9 +223,9 @@ for (const stricter of ["child", "parent-session", "parent-profile", "native-par
       const n = (turns.get(body.model) ?? 0) + 1; turns.set(body.model, n);
       const call = (name: string, args: unknown) => response(++count, { name, arguments: args });
       if (body.model === "ash-nazg" && n === 1 && baseline) return call("admission_native_dispatch", {});
-      if (body.model === "ash-nazg" && n === 1) return call("rings_start", { interpretation: "Validate inherited restrictions", constraints: "No shell or edit", acceptance: "Real denials" });
+      if (body.model === "ash-nazg" && n === 1) return call("rings_start", { interpretation: "Validate inherited restrictions", constraints: "Native permission-protected probes only; preserve unrelated files", acceptance: "Real denials" });
       if (body.model === "rings-game-master" && n === 1) return call("rings_plan", { milestone: "plan", artifact: "admission-policy", question: "Inspect restrictions" });
-      if (body.model === "rings-game-master" && n === 2) return call("rings_assign", { role: "worker", objective: "Attempt denied tools", boundaries: "Read only", acceptance: "Real permission checks", dependencies: [], writes: [] });
+      if (body.model === "rings-game-master" && n === 2) return call("rings_assign", { role: "worker", objective: "Attempt denied tools", boundaries: "Native policy protects the declared fixture outputs", acceptance: "Real permission checks", dependencies: [], writes: ["admission-shell.txt", "admission-edit.txt"] });
       if (body.model === "rings-worker" && n === 1) return call("admission_attempt", {});
       return response(++count);
     }, { plugins: [probe, Plugin.define({ id: `admission-child-context-${stricter}`, effect: ctx => ctx.session.hook("context", event => Effect.sync(() => {
@@ -378,7 +378,7 @@ for (const scenario of ["ordered-resources", "parent-ask", "child-ask"] as const
       const call = (name: string, args: unknown) => response(++count, { name, arguments: args });
       if (body.model === "ash-nazg" && n === 1) return call("rings_start", { interpretation: "Check policy conjunction", constraints: "Respect both policies", acceptance: "Real native permission decisions" });
       if (body.model === "rings-game-master" && n === 1) return call("rings_plan", { milestone: "plan", artifact: "policy-conjunction", question: "Inspect effective ordered policies" });
-      if (body.model === "rings-game-master" && n === 2) return call("rings_assign", { role: "worker", objective: "Validate bounded native writes", boundaries: "Permissions apply", acceptance: "Actual allow, ask, deny", dependencies: [], writes: [] });
+      if (body.model === "rings-game-master" && n === 2) return call("rings_assign", { role: "worker", objective: "Validate bounded native writes", boundaries: "Permissions apply to declared fixture paths", acceptance: "Actual allow, ask, deny", dependencies: [], writes: paths });
       if (body.model === "rings-worker" && n === 1) {
         workerCatalog = (body.tools ?? []).map((t: { name: string }) => t.name);
         Effect.runSync(Deferred.succeed(workerRequest, undefined));

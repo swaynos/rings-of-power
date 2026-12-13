@@ -128,3 +128,22 @@ test("batching is limited to independent permitted source reads, not omitted che
     assert.match(instruction, /not batch dependent mutations or conceal distinct decisions or concern dispositions/i);
   }
 });
+
+
+test("autonomous factual investigations are distinct from real disagreement gates and questions stay native", () => {
+  assert.match(gm, /GM-originated factual investigation uses kind=investigation and does not require an opposing advocate/);
+  for (const instruction of Object.values(instructions)) {
+    assert.match(instruction, /For real disagreements, the actual substantive advocate response remains required/);
+    assert.match(instruction, /original Ash via rings_decision_ask/);
+    assert.ok(!instruction.includes("rings.decision_ask"));
+  }
+});
+
+
+test("GM records even obvious controlling choices and links Wizard inquiries without circular resolution dependencies", () => {
+  assert.match(gm, /Before dependent execution or acceptance, register/);
+  assert.match(gm, /even when the declared contract makes the answer obvious/);
+  assert.match(gm, /Do not invent decisions for pure observations/);
+  assert.match(gm, /owner=wizard.*investigate.*decision.*same version/);
+  assert.match(gm, /not.*resolved-only assignment dependencies/);
+});

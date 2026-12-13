@@ -307,7 +307,7 @@ for (const explicitAsk of [false, true]) {
         const call = (name: string, args: unknown) => response(++count, { name, arguments: args });
         if (body.model === "ash-nazg" && n === 1) return rings ? call("rings_start", { interpretation: "Distinguish unset from ask", constraints: "Explicit session allow", acceptance: "Actual authorization" }) : call("admission_profile_dispatch", {});
         if (body.model === "rings-game-master" && n === 1) return call("rings_plan", { milestone: "plan", artifact: "profile-rule", question: "Check explicit versus absent profile rules" });
-        if (body.model === "rings-game-master" && n === 2) return call("rings_assign", { role: "worker", objective: "Write fixture artifact", boundaries: "Native policy", acceptance: "Observe authorization", dependencies: [], writes: [] });
+        if (body.model === "rings-game-master" && n === 2) return call("rings_assign", { role: "worker", objective: "Write fixture artifact", boundaries: "Native policy within declared fixture path", acceptance: "Observe authorization", dependencies: [], writes: [path] });
         if (body.model === "rings-worker" && n === 1) return call("admission_profile_write", {});
         return response(++count);
       }, { plugins: [probe] });
@@ -365,7 +365,7 @@ test("isolated project Always grant cannot bypass explicit Rings ASK or native d
     if (mode !== "managed") return n === 1 && JSON.stringify(body.input).includes(`Attempt saved-grant phase: ${mode}`) ? call("admission_saved_write", { content: mode }) : response(++count);
     if (body.model === "ash-nazg" && n === 1) return call("rings_start", { interpretation: "Check saved project grant caps", constraints: "Explicit worker ask", acceptance: "Always does not bypass boundaries" });
     if (body.model === "rings-game-master" && n === 1) return call("rings_plan", { milestone: "plan", artifact: "always-cap", question: "Inspect saved grant scope and caps" });
-    if (body.model === "rings-game-master" && n === 2) return call("rings_assign", { role: "worker", objective: "Check Always approval", boundaries: "Same bounded file", acceptance: "Approve then reject", dependencies: [], writes: [] });
+    if (body.model === "rings-game-master" && n === 2) return call("rings_assign", { role: "worker", objective: "Check Always approval", boundaries: "Same bounded file", acceptance: "Approve then reject", dependencies: [], writes: [path] });
     if (body.model === "rings-worker" && n <= 2) return call("admission_saved_write", { content: n === 1 ? "approved-first-content" : "must-not-overwrite" });
     return response(++count);
   }, { plugins: [probe] });
@@ -441,7 +441,7 @@ test("running child obeys a LIVE root SESSION cap tightened after binding", { ti
     const call = (name: string, args: unknown) => response(++count, { name, arguments: args });
     if (body.model === "ash-nazg" && n === 1) return call("rings_start", { interpretation: "Validate live session caps", constraints: "Respect tightened root policy", acceptance: "Denied write never occurs" });
     if (body.model === "rings-game-master" && n === 1) return call("rings_plan", { milestone: "plan", artifact: "live-cap", question: "Inspect live root permission enforcement" });
-    if (body.model === "rings-game-master" && n === 2) return call("rings_assign", { role: "worker", objective: "Attempt bounded writes", boundaries: "Live session policy", acceptance: "Allowed control and protected artifact", dependencies: [], writes: [] });
+    if (body.model === "rings-game-master" && n === 2) return call("rings_assign", { role: "worker", objective: "Attempt bounded writes", boundaries: "Live session policy within declared fixture paths", acceptance: "Allowed control and protected artifact", dependencies: [], writes: [blockedPath, allowedPath] });
     if (body.model === "rings-worker" && n === 1) {
       Effect.runSync(Deferred.succeed(held, undefined)); await Effect.runPromise(Deferred.await(release));
       return call("admission_live_write", {});

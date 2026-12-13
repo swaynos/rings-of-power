@@ -10,7 +10,7 @@ export interface TurnOutput {
 }
 
 export function normalizeToolCall(call: ToolCall): ToolCall {
-  if (!call.name.startsWith("rings_")) return call;
+  if (!call.name.startsWith("rings_") || ["rings_control", "rings_decision_ask"].includes(call.name)) return call;
   return {
     name: "execute",
     arguments: {

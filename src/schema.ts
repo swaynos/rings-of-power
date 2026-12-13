@@ -1,4 +1,5 @@
 import { createHash } from "node:crypto";
+import { assertCoordination, type Coordination, type DecisionRef } from "./decisions.js";
 
 /** The only supported coordination contract. There are no legacy decoders. */
 export const SCHEMA = 1 as const;
@@ -9,10 +10,10 @@ export type Role = "ash-nazg" | "game-master" | Perspective | "owner" | "worker"
 export type Actor = { id: string; role: Role; sessionID?: string; parent: string; assignment?: string };
 export type Objective = { revision: number; source: string; text: string; interpretation: string; constraints: string; acceptance: string };
 export type EvidenceApplicability = { source: string; correction: string; assignment: string; rationale: string };
-export type Evidence = { id: string; revision: number; artifact: string; identity: string; method: string; result: "pass" | "fail" | "unverified"; behavior: string; limits: string; reporter: string; sequence: number; retainedFrom?: string; applicability?: EvidenceApplicability };
-export type Assignment = { id: string; actor: string; owner: string; revision: number; objective: string; boundaries: string; acceptance: string; dependencies: string[]; writes: string[]; state: "pending" | "running" | "reported" | "accepted" | "stale" | "blocked"; evidence: string[]; report?: string; changedAtSequence?: number; reworkedAtSequence?: number; dispute?: string };
-export type Review = { id: string; milestone: "plan" | "change" | "acceptance"; artifact: string; revision: number; perspective: Perspective; question: string; state: "pending" | "answered" | "missing" | "unavailable" | "stale"; due: number; notifiedAt?: number; missingReason?: string; response?: string; concern?: string };
-export type Concern = { id: string; author: string; revision: number; artifact: string; property: string; claim: string; evidence: string[]; resolution: string; reopen: string; disposition: "unresolved" | "evidence" | "change" | "tradeoff" | "superseded"; dispositionVersion: number; rationale?: string; decisionMaker?: string; acknowledged: boolean; responseDue?: number; notificationDue?: number; notifiedAt?: number; missingReason?: string; responses: Array<{ actor: string; text: string; proposal?: number }> };
+export type Evidence = { decisions?: DecisionRef[]; id: string; revision: number; artifact: string; identity: string; method: string; result: "pass" | "fail" | "unverified"; behavior: string; limits: string; reporter: string; sequence: number; retainedFrom?: string; applicability?: EvidenceApplicability };
+export type Assignment = { decisions?: DecisionRef[]; scopeVersion?: number; scopeHistory?: Array<{ version: number; writes: string[]; decisions: DecisionRef[]; sequence: number }>; supersededBy?: string; supersessionReason?: string; disputeVersion?: number; id: string; actor: string; owner: string; revision: number; objective: string; boundaries: string; acceptance: string; dependencies: string[]; writes: string[]; state: "pending" | "running" | "reported" | "accepted" | "stale" | "blocked"; evidence: string[]; report?: string; changedAtSequence?: number; reworkedAtSequence?: number; dispute?: string };
+export type Review = { decisions?: DecisionRef[]; id: string; milestone: "plan" | "change" | "acceptance"; artifact: string; revision: number; perspective: Perspective; question: string; state: "pending" | "answered" | "missing" | "unavailable" | "stale"; due: number; notifiedAt?: number; missingReason?: string; response?: string; concern?: string };
+export type Concern = { kind?: "investigation" | "dispute"; decision?: DecisionRef; id: string; author: string; revision: number; artifact: string; property: string; claim: string; evidence: string[]; resolution: string; reopen: string; disposition: "unresolved" | "evidence" | "change" | "tradeoff" | "superseded"; dispositionVersion: number; rationale?: string; decisionMaker?: string; acknowledged: boolean; responseDue?: number; notificationDue?: number; notifiedAt?: number; missingReason?: string; responses: Array<{ actor: string; text: string; proposal?: number }> };
 export type Envelope = { id: string; from: string; to: string; kind: string; text: string; revision: number; generation: number; state: "pending" | "sending" | "delivered" | "cancelled"; nativeID: string; contentHash: string; reference?: string; error?: string };
 /** Stable native IDs may only identify this exact immutable payload. */
 export const envelopeContentHash = (m: Pick<Envelope, "id" | "nativeID" | "from" | "to" | "kind" | "text" | "revision" | "generation" | "reference">): string => createHash("sha256").update(JSON.stringify([m.id, m.nativeID, m.from, m.to, m.kind, m.text, m.revision, m.generation, m.reference ?? null])).digest("hex");
@@ -28,7 +29,7 @@ export type RootStatusReceipts = {
   nonHumanIDs?: string[];
   problem?: string;
 };
-export type Workflow = { schema: typeof SCHEMA; id: string; root: string; directory: string; state: "active" | "stopped" | "closed"; generation: number; sequence: number; objectives: Objective[]; actors: Record<string, Actor>; assignments: Record<string, Assignment>; reviews: Record<string, Review>; concerns: Record<string, Concern>; evidence: Record<string, Evidence>; messages: Record<string, Envelope>; dispatches: Record<string, Dispatch>; cancellations: Record<string, string>; humanInputs: Record<string, { text: string; state: "pending" | "conversation" | "correction"; native?: NativeHumanReceipt }>; humanExecution: boolean; rootStatus?: RootStatusReceipts; background: Record<string, { sessionID: string; kind: string }>; acceptedArtifact?: string; lateReports?: Record<string, LateReport> };
+export type Workflow = { coordination?: Coordination; schema: typeof SCHEMA; id: string; root: string; directory: string; state: "active" | "stopped" | "closed"; generation: number; sequence: number; objectives: Objective[]; actors: Record<string, Actor>; assignments: Record<string, Assignment>; reviews: Record<string, Review>; concerns: Record<string, Concern>; evidence: Record<string, Evidence>; messages: Record<string, Envelope>; dispatches: Record<string, Dispatch>; cancellations: Record<string, string>; humanInputs: Record<string, { text: string; state: "pending" | "conversation" | "correction"; native?: NativeHumanReceipt }>; humanExecution: boolean; rootStatus?: RootStatusReceipts; background: Record<string, { sessionID: string; kind: string }>; acceptedArtifact?: string; lateReports?: Record<string, LateReport> };
 export function assertCurrent(value: unknown): asserts value is Workflow {
   const w = value as Workflow;
   if (!w || w.schema !== SCHEMA) throw new Error(`Unsupported Rings schema. Expected ${SCHEMA}. Preserve history and start a fresh workflow.`);
@@ -68,6 +69,7 @@ export const revision = (w: Workflow) => w.objectives.at(-1)!.revision;
 export function invariant(w: Workflow): void {
   assertCurrent(w);
   for (const m of Object.values(w.messages)) if (m.contentHash !== envelopeContentHash(m)) throw new Error("Envelope content changed under a stable native ID");
+  assertCoordination(w);
   const actors = Object.values(w.actors);
   if (actors.filter(a => a.role === "ash-nazg").length !== 1 || w.actors.ash?.sessionID !== w.root) throw new Error("One original Ash-nazg identity is required");
   for (const role of ["game-master", ...perspectives]) if (actors.filter(a => a.role === role).length > 1) throw new Error(`Duplicate persistent identity: ${role}`);
@@ -75,6 +77,9 @@ export function invariant(w: Workflow): void {
   const sessions = actors.flatMap(a => a.sessionID ? [a.sessionID] : []);
   if (new Set(sessions).size !== sessions.length) throw new Error("Two actors share a session");
   for (const a of Object.values(w.assignments)) {
+    if (a.supersededBy && (!w.assignments[a.supersededBy] || a.supersededBy === a.id || !a.supersessionReason?.trim())) throw new Error("Invalid assignment supersession");
+    const chain = new Set<string>([a.id]); let replacement = a.supersededBy;
+    while (replacement) { if (chain.has(replacement)) throw new Error("Assignment supersession cycle"); chain.add(replacement); replacement = w.assignments[replacement]?.supersededBy; }
     if (!w.actors[a.actor] || !w.actors[a.owner]) throw new Error("Assignment actor is missing");
     if (a.evidence.some(id => !w.evidence[id] || (w.evidence[id]!.retainedFrom && w.evidence[id]!.applicability?.assignment !== a.id))) throw new Error("Assignment evidence is missing or retained for another outcome");
     if (a.state === "accepted" && (a.revision !== revision(w) || !a.evidence.length || a.evidence.some(id => !w.evidence[id] || w.evidence[id]!.revision !== revision(w) || w.evidence[id]!.result !== "pass" || w.evidence[id]!.sequence <= (a.reworkedAtSequence ?? 0)))) throw new Error("Acceptance requires current evidence");

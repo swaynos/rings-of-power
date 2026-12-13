@@ -1,6 +1,8 @@
 import { posix } from "node:path";
+import { isDeepStrictEqual } from "node:util";
 import { createHash } from "node:crypto";
 import { Store } from "./store.js";
+import { beginQuestion, decisionRefs, decisionVersion, dependenciesFor, obligationSatisfied, openDecision, reopenDecision, requireDecisions, settleQuestion, type DecisionInput, type DecisionRef, type HumanAnswer, type QuestionOrigin } from "./decisions.js";
 import { prepareStopBoundary, statusEligible } from "./human-status.js";
 import { SCHEMA, assertCurrent, invariant, perspectives, revision, envelopeContentHash, type Actor, type Assignment, type Concern, type Dispatch, type Evidence, type Objective, type Review, type Role, type Workflow } from "./schema.js";
 
@@ -13,7 +15,7 @@ export class Engine {
     return this.store.change(id, operation, old => {
       if (old) throw new Error("This session already has a workflow. Use its current tools or start a fresh session.");
       required(objective.text, "Objective"); required(objective.source, "Source"); required(objective.acceptance, "Acceptance");
-      const w: Workflow = { schema: SCHEMA, id, root, directory, state: "active", generation: 0, sequence: 0, objectives: [{ ...objective, revision: 1 }], actors: { ash: { id: "ash", role: "ash-nazg", sessionID: root, parent: "" }, gm: { id: "gm", role: "game-master", parent: "ash" } }, assignments: {}, reviews: {}, concerns: {}, evidence: {}, messages: {}, dispatches: {}, cancellations: {}, humanInputs: {}, humanExecution: false, background: {} };
+      const w: Workflow = { schema: SCHEMA, id, root, directory, state: "active", generation: 0, sequence: 0, objectives: [{ ...objective, revision: 1 }], actors: { ash: { id: "ash", role: "ash-nazg", sessionID: root, parent: "" }, gm: { id: "gm", role: "game-master", parent: "ash" } }, coordination: { version: 1, decisions: {} }, assignments: {}, reviews: {}, concerns: {}, evidence: {}, messages: {}, dispatches: {}, cancellations: {}, humanInputs: {}, humanExecution: false, background: {} };
       this.dispatch(w, "gm", "ash", "Coordinate this objective. First call rings.plan. The engine will invite all Three.\n" + JSON.stringify(objective), operation);
       return w;
     });
@@ -47,18 +49,19 @@ export class Engine {
     w.messages[id] ??= { ...envelope, contentHash: envelopeContentHash(envelope) };
     return id;
   }
-  plan(id: string, session: string, op: string, milestone: Review["milestone"], artifact: string, text: string): Workflow {
+  plan(id: string, session: string, op: string, milestone: Review["milestone"], artifact: string, text: string, decisions?: DecisionRef[]): Workflow {
     return this.edit(id, session, op, ["game-master"], w => {
+      const refs = decisions ?? decisionRefs(w); requireDecisions(w, refs);
       this.noPendingHuman(w); required(artifact, "Artifact identity"); required(text, "Review question");
       if (milestone !== "plan") this.planOpportunities(w);
-      if (milestone === "acceptance" && Object.values(w.assignments).some(a => a.revision === revision(w) && a.state !== "accepted")) throw new Error("Accept all current outcomes with rings.accept_assignment before requesting acceptance reviews. Reported is not accepted; pending, running, blocked or stale current outcomes are not ready.");
+      if (milestone === "acceptance" && Object.values(w.assignments).some(a => a.revision === revision(w) && !obligationSatisfied(w, a))) throw new Error("Accept all current outcomes with rings.accept_assignment before requesting acceptance reviews. Reported is not accepted; pending, running, blocked or stale current outcomes are not ready.");
       if (milestone === "change") this.invalidateAcceptance(w, "material-change");
       for (const perspective of perspectives) {
         const rid = `review-${stable(String(revision(w)), milestone, artifact, perspective)}`;
         if (w.reviews[rid]?.state === "stale") throw new Error("This artifact revision key has stale review opportunities after rework. Choose a fresh artifact revision key and create all Three opportunities; do not reuse the invalidated key.");
         if (w.reviews[rid]) continue;
         w.actors[perspective] ??= { id: perspective, role: perspective, parent: "gm" };
-        w.reviews[rid] = { id: rid, milestone, artifact, revision: revision(w), perspective, question: text, state: "pending", due: this.now() + this.reviewWindow };
+        w.reviews[rid] = { decisions: refs, id: rid, milestone, artifact, revision: revision(w), perspective, question: text, state: "pending", due: this.now() + this.reviewWindow };
         const prompt = `Review opportunity ${rid}. Milestone: ${milestone}. Artifact: ${artifact}.\n${text}\nUse rings.review_result with this review ID. Inspect relevant source evidence. No concern is an allowed answer.`;
         if (w.actors[perspective]!.sessionID) this.send(w, "gm", perspective, "review", prompt, rid, rid);
         else this.dispatch(w, perspective, "gm", prompt, rid, rid);
@@ -72,7 +75,7 @@ export class Engine {
       this.send(w, a.id, to, "discussion", text, op);
     });
   }
-  assign(id: string, session: string, op: string, input: { role: "owner" | "worker" | "wizard"; objective: string; boundaries: string; acceptance: string; dependencies: string[]; writes: string[]; dispute?: string }): Workflow {
+  assign(id: string, session: string, op: string, input: { role: "owner" | "worker" | "wizard"; objective: string; boundaries: string; acceptance: string; dependencies: string[]; writes: string[]; dispute?: string; decisions?: DecisionRef[] }): Workflow {
     return this.edit(id, session, op, ["game-master", "owner"], (w, a) => {
       this.commitment(w, a);
       if (a.role === "owner" && w.assignments[a.assignment!]?.state === "reported") throw new Error("A reported owner cannot create new work until its assignment is reworked; clarification messages remain available");
@@ -80,26 +83,104 @@ export class Engine {
       this.planOpportunities(w);
       required(input.objective, "Objective"); required(input.boundaries, "Boundaries"); required(input.acceptance, "Acceptance");
       for (const dep of input.dependencies) if (!w.assignments[dep]) throw new Error(`Unknown dependency ${dep}`);
-      if (input.dependencies.some(dep => w.assignments[dep]!.state !== "accepted" || w.assignments[dep]!.revision !== revision(w))) throw new Error("An assignment dependency is not currently accepted");
+      if (input.dependencies.some(dep => !obligationSatisfied(w, w.assignments[dep]!) || w.assignments[dep]!.revision !== revision(w))) throw new Error("An assignment dependency is not currently accepted");
       const normalized = this.normalizeWrites(input.writes);
+      const refs = dependenciesFor(w, normalized, [...(a.assignment ? w.assignments[a.assignment]?.decisions ?? [] : []), ...input.decisions ?? []]); requireDecisions(w, refs);
       const parent = a.assignment ? w.assignments[a.assignment]! : undefined;
       if (parent && normalized.some(p => !parent.writes.some(q => this.contains(q, p)))) throw new Error("Delegated write scope must remain within the owner's declared boundaries");
+      if (input.role !== "wizard" && input.dispute) throw new Error("Only a Wizard assignment may name a dispute");
       if (input.role === "wizard") {
         const idHint = () => `Pass ONE exact concern.id from rings.status as dispute, not claim/question text, descriptive prose, or a list of IDs. Known concern IDs and states: ${Object.values(w.concerns).map(c => `${c.id} (${c.disposition})`).join(", ") || "none; record a concrete concern first"}.`;
         if (!input.dispute?.trim()) throw new Error(`Wizard requires an unresolved concern ID: dispute is missing. ${idHint()}`);
         const c = Object.hasOwn(w.concerns, input.dispute) ? w.concerns[input.dispute] : undefined;
         if (!c) throw new Error(`Unknown Wizard dispute concern ID: the supplied value is not an exact concern key. ${idHint()}`);
         if (c.disposition !== "unresolved") throw new Error(`Wizard concern ${c.id} is ${c.disposition}, not unresolved. Its author or Game Master may explicitly reopen it if warranted, using the exact current proposal version ${c.dispositionVersion}; do not bypass its disposition to create a Wizard.`);
-        if (!c.responses.some(response => response.actor !== c.author)) throw new Error(`Wizard concern ${c.id} is unresolved but has no direct response attempt from another participant. Record a real response with rings.concern_response({concern:"${c.id}", text:theResponse, reopen:false}). An ordinary rings.message or the author's self-response does not satisfy this guard.`);
-        if (Object.values(w.assignments).some(t => t.dispute === c.id && ["pending", "running"].includes(t.state))) throw new Error("This dispute already has an active Wizard");
+        if (c.revision !== revision(w)) throw new Error("Wizard concern belongs to an obsolete objective revision; register its current claim");
+        if (!(c.kind === "investigation" && c.author === "gm") && !c.responses.some(response => response.actor !== c.author)) throw new Error(`Wizard concern ${c.id} is unresolved but has no direct response attempt from another participant. Record a real response with rings.concern_response({concern:"${c.id}", text:theResponse, reopen:false}). An ordinary rings.message or the author's self-response does not satisfy this guard.`);
+        if (Object.values(w.assignments).some(t => t.dispute === c.id && (t.disputeVersion ?? 0) === c.dispositionVersion && !t.supersededBy && t.state !== "stale")) throw new Error("This dispute already has an active Wizard");
       }
       const aid = `assignment-${stable(op)}`; const actorID = `${input.role}-${stable(op)}`;
       w.actors[actorID] = { id: actorID, role: input.role, parent: a.id, assignment: aid };
-      const assignment: Assignment = { id: aid, actor: actorID, owner: a.id, revision: revision(w), ...input, writes: normalized, state: "pending", evidence: [], changedAtSequence: w.sequence + 1 };
+      const assignment: Assignment = { id: aid, actor: actorID, owner: a.id, revision: revision(w), ...input, decisions: refs, scopeVersion: 1, disputeVersion: input.dispute ? w.concerns[input.dispute]!.dispositionVersion : undefined, writes: normalized, state: "pending", evidence: [], changedAtSequence: w.sequence + 1 };
       this.availableWrites(w, assignment);
       w.assignments[aid] = assignment;
       this.invalidateAcceptance(w, "new-assignment");
       this.dispatch(w, actorID, a.id, this.assignmentPrompt(w, assignment), op);
+    });
+  }
+  upgradeCoordination(id: string, session: string, op: string): Workflow {
+    const current = this.store.get(id);
+    if (!current || current.root !== session || current.state !== "stopped") throw new Error("Upgrade belongs to original Ash in a stopped workflow");
+    if (!isDeepStrictEqual(this.store.replay(id), current)) throw new Error("History replay does not match projection");
+    if (current.coordination) return current;
+    return this.edit(id, session, op, ["ash-nazg"], w => {
+      if (!w.coordination) w.coordination = { version: 1, decisions: {}, upgradedAtSequence: w.sequence + 1 };
+    }, false);
+  }
+  decisionOpen(id: string, session: string, op: string, input: DecisionInput): Workflow {
+    return this.edit(id, session, op, ["game-master"], w => { this.noPendingHuman(w); openDecision(w, input); });
+  }
+  decisionReopen(id: string, session: string, op: string, decision: string, version: number, reason: string): Workflow {
+    return this.edit(id, session, op, ["game-master"], w => { this.noPendingHuman(w); reopenDecision(w, decision, version, reason); });
+  }
+  decisionResolve(id: string, session: string, op: string, decision: string, version: number, answer: string, rationale: string): Workflow {
+    return this.edit(id, session, op, ["game-master"], w => {
+      this.noPendingHuman(w); const v = decisionVersion(w, decision, version);
+      if (v.owner === "human" || v.status !== "open") throw new Error("Human decisions require a verified native receipt; resolved decisions need explicit reopening");
+      if (v.owner === "wizard") {
+        const concerns = Object.values(w.concerns).filter(c => c.decision?.decision === decision && c.decision.version === version);
+        if (!concerns.some(c => c.disposition !== "unresolved" && Object.values(w.assignments).some(t => t.dispute === c.id && t.state === "accepted" && (t.disputeVersion ?? 0) === c.dispositionVersion - 1))) throw new Error("Wizard decision requires an accepted investigation and GM disposition");
+      }
+      required(answer, "Answer"); required(rationale, "Rationale"); v.answer = answer; v.rationale = rationale; v.status = "resolved"; v.sequence = w.sequence + 1;
+      this.send(w, "gm", "ash", "decision", JSON.stringify({ decision, version, answer, rationale }), op);
+    });
+  }
+  questionBegin(id: string, session: string, op: string, decision: string, version: number, origin: QuestionOrigin): Workflow {
+    return this.questionClaim(id, session, op, decision, version, origin).state;
+  }
+  questionClaim(id: string, session: string, op: string, decision: string, version: number, origin: QuestionOrigin) {
+    return this.store.changeApplied(id, op, w => {
+      if (!w || w.state !== "active") throw new Error("Question admission requires active workflow");
+      if (this.actor(w, session).role !== "ash-nazg") throw new Error("Role game-master/child cannot ask; only original Ash");
+      this.noPendingHuman(w); beginQuestion(w, decision, version, origin); return w;
+    });
+  }
+  questionSettle(id: string, session: string, op: string, decision: string, version: number, receipt: HumanAnswer): Workflow {
+    return this.edit(id, session, op, ["ash-nazg"], w => {
+      settleQuestion(w, decision, version, receipt);
+      if (w.state === "active") this.send(w, "ash", "gm", "decision", JSON.stringify({ decision, version, resolution: decisionVersion(w, decision, version) }), op);
+    }, false);
+  }
+  investigate(id: string, session: string, op: string, input: { property: string; claim: string; evidence: string[]; resolution: string; reopen: string; kind: "investigation" | "dispute"; decision?: DecisionRef }): Workflow {
+    return this.edit(id, session, op, ["game-master"], w => {
+      this.noPendingHuman(w);
+      for (const field of ["property", "claim", "resolution", "reopen"] as const) required(input[field], field);
+      for (const eid of input.evidence) if (!w.evidence[eid]) throw new Error("Unknown investigation evidence");
+      if (input.decision) {
+        decisionVersion(w, input.decision.decision, input.decision.version);
+        if (Object.values(w.concerns).some(c => c.decision?.decision === input.decision!.decision && c.decision.version === input.decision!.version && c.disposition === "unresolved")) throw new Error("This decision already has an unresolved investigation; reuse its exact concern ID");
+      }
+      const cid = `concern-${stable(op)}`;
+      w.concerns[cid] = { ...input, id: cid, author: "gm", revision: revision(w), artifact: input.decision?.decision ?? "execution", disposition: "unresolved", dispositionVersion: 0, acknowledged: false, responses: [] };
+    });
+  }
+  supersede(id: string, session: string, op: string, assignment: string, replacement: string, rationale: string): Workflow {
+    return this.edit(id, session, op, ["game-master", "owner"], (w, a) => {
+      this.commitment(w, a); required(rationale, "Supersession rationale");
+      const old = w.assignments[assignment], next = w.assignments[replacement];
+      if (!old || !next || old.owner !== a.id || next.owner !== a.id || old.revision !== revision(w) || next.revision !== revision(w) || old.state === "accepted" || !["reported", "blocked", "stale"].includes(old.state) || old.supersededBy || next.supersededBy || old.id === next.id) throw new Error("Supersession requires an owned unsuccessful quiescent assignment and current replacement");
+      const subtree = new Set([old.actor]);
+      for (let size = -1; size !== subtree.size;) { size = subtree.size; for (const actor of Object.values(w.actors)) if (subtree.has(actor.parent)) subtree.add(actor.id); }
+      if (Object.values(w.assignments).some(t => t.id !== old.id && subtree.has(t.owner))) throw new Error("Reconcile delegated obligations before supersession");
+      if (Object.values(w.background).some(b => [...subtree].some(id => w.actors[id]?.sessionID === b.sessionID)) ||
+        Object.values(w.dispatches).some(d => subtree.has(d.actor) && ["pending", "starting", "uncertain"].includes(d.state))) throw new Error("Superseded work remains active or uncertain");
+      if ([...subtree].some(id => { const sid = w.actors[id]?.sessionID; return sid && w.cancellations[sid] && w.cancellations[sid] !== "confirmed"; })) throw new Error("Superseded cancellation remains unconfirmed");
+      let walk: Assignment | undefined = next; const seen = new Set([old.id]);
+      while (walk) { if (seen.has(walk.id)) throw new Error("Supersession cannot form an outcome dependency cycle"); seen.add(walk.id); if (walk.dependencies.includes(old.id)) throw new Error("Replacement cannot depend on the obligation it replaces"); walk = walk.supersededBy ? w.assignments[walk.supersededBy] : undefined; }
+      if (Object.values(w.messages).some(m => m.state === "sending" && (subtree.has(m.to) || subtree.has(m.from)))) throw new Error("Superseded message delivery is still uncertain");
+      for (const m of Object.values(w.messages)) if (m.state === "pending" && subtree.has(m.to)) { m.state = "cancelled"; m.error = "superseded-assignment"; }
+      old.supersededBy = next.id; old.supersessionReason = rationale; old.changedAtSequence = w.sequence + 1;
+      this.invalidateAcceptance(w, "supersession");
     });
   }
   private assignmentPrompt(w: Workflow, assignment: Assignment): string {
@@ -111,7 +192,7 @@ export class Engine {
       if (w.state === "closed") throw new Error("Closed acceptance evidence is immutable");
       for (const field of ["artifact", "identity", "method", "behavior"] as const) required(input[field], field);
       if (Object.values(w.actors).some(actor => input.identity === actor.id || input.identity === actor.sessionID)) throw new Error("Evidence identity must identify the artifact revision, not its reporter. Use the exact revision key from the acceptance review or a content hash.");
-      const eid = `evidence-${stable(op)}`; w.evidence[eid] = { artifact: input.artifact, identity: input.identity, method: input.method, result: input.result, behavior: input.behavior, limits: input.limits, id: eid, revision: a.assignment ? w.assignments[a.assignment]!.revision : revision(w), reporter: a.id, sequence: w.sequence + 1 };
+      const eid = `evidence-${stable(op)}`; w.evidence[eid] = { artifact: input.artifact, identity: input.identity, method: input.method, result: input.result, behavior: input.behavior, limits: input.limits, id: eid, revision: a.assignment ? w.assignments[a.assignment]!.revision : revision(w), reporter: a.id, decisions: a.assignment ? w.assignments[a.assignment]?.decisions : decisionRefs(w).filter(r => decisionVersion(w, r.decision).status === "resolved"), sequence: w.sequence + 1 };
     }, false);
   }
   result(id: string, session: string, op: string, assignmentID: string, report: string, evidenceIDs: string[]): Workflow {
@@ -134,12 +215,13 @@ export class Engine {
     return this.edit(id, session, op, ["game-master", "owner"], (w, a) => {
       this.commitment(w, a);
       const t = w.assignments[assignmentID];
+      if (t) { if (t.supersededBy) throw new Error("Assignment is superseded; accept its replacement"); requireDecisions(w, dependenciesFor(w, t.writes, t.decisions)); }
       if (!t || t.owner !== a.id || t.revision !== revision(w) || t.state !== "reported") throw new Error("Only the owner can accept a reported assignment");
-      if (Object.values(w.assignments).some(child => this.ancestor(w, t, child) && child.revision === revision(w) && child.state !== "accepted")) throw new Error("Delegated outcomes remain unaccepted");
+      if (Object.values(w.assignments).some(child => this.ancestor(w, t, child) && child.revision === revision(w) && !obligationSatisfied(w, child))) throw new Error("Delegated outcomes remain unaccepted");
       this.checkEvidence(w, t.evidence, t.id); t.state = "accepted"; t.changedAtSequence = w.sequence + 1;
     });
   }
-  rework(id: string, session: string, op: string, assignmentID: string, text: string): Workflow {
+  rework(id: string, session: string, op: string, assignmentID: string, text: string, changes?: { writes?: string[]; decisions?: DecisionRef[] }): Workflow {
     return this.edit(id, session, op, ["game-master", "owner"], (w, a) => {
       this.commitment(w, a);
       const t = w.assignments[assignmentID];
@@ -152,9 +234,17 @@ export class Engine {
         throw new Error(`Rework requires an owned current reported or blocked assignment, not pending, running, accepted or stale work. Assignment ${assignmentID}: state=${t?.state ?? "missing"}, owner=${t?.owner ?? "none"}, caller=${a.id}, revision=${t?.revision ?? "none"} (current ${revision(w)}). ${next}`);
       }
       if (!w.actors[t.actor]?.sessionID || Object.values(w.dispatches).some(d => d.actor === t.actor && ["pending", "starting", "uncertain"].includes(d.state))) throw new Error("Rework requires a confirmed actor session and reconciled native dispatch");
-      required(text, "Rework request"); this.availableWrites(w, t); t.state = "running"; t.evidence = []; t.changedAtSequence = w.sequence + 1; t.reworkedAtSequence = w.sequence + 1;
+      required(text, "Rework request");
+      if (t.supersededBy) throw new Error("Superseded assignment cannot be reworked");
+      const nextWrites = changes?.writes ? this.normalizeWrites(changes.writes) : t.writes;
+      const refs = dependenciesFor(w, nextWrites, changes?.decisions ?? t.decisions); requireDecisions(w, refs);
+      const parent = a.assignment ? w.assignments[a.assignment] : undefined;
+      if (parent && nextWrites.some(p => !parent.writes.some(q => this.contains(q, p)))) throw new Error("Reworked scope must remain within the owner's declared boundaries");
+      this.availableWrites(w, { ...t, writes: nextWrites });
+      t.scopeHistory ??= []; t.scopeHistory.push({ version: t.scopeVersion ?? 1, writes: t.writes, decisions: t.decisions ?? [], sequence: w.sequence + 1 });
+      t.scopeVersion = (t.scopeVersion ?? 1) + 1; t.writes = nextWrites; t.decisions = refs; t.state = "running"; t.evidence = []; t.changedAtSequence = w.sequence + 1; t.reworkedAtSequence = w.sequence + 1;
       this.invalidateAcceptance(w, "rework");
-      this.send(w, a.id, t.actor, "rework", text, op, assignmentID);
+      this.send(w, a.id, t.actor, "rework", text + "\nAuthoritative updated assignment:\n" + JSON.stringify(t), op, assignmentID);
     });
   }
   reviewResult(id: string, session: string, op: string, reviewID: string, response: string, concern?: Omit<Concern, "id" | "author" | "revision" | "artifact" | "disposition" | "dispositionVersion" | "acknowledged" | "responses" | "notifiedAt" | "missingReason" | "notificationDue" | "responseDue">): Workflow {
@@ -162,6 +252,7 @@ export class Engine {
       const r = w.reviews[reviewID];
       if (!r || r.perspective !== a.id || r.revision !== revision(w) || r.state === "stale") throw new Error("Review does not belong to this perspective or revision");
       if (r.state === "answered") throw new Error("Review already answered; respond to its concern instead");
+      requireDecisions(w, r.decisions);
       required(response, "Review response"); r.response = response; r.state = "answered"; delete r.missingReason;
       if (concern) {
         required(concern.property, "Protected property"); required(concern.claim, "Disputed claim"); required(concern.resolution, "Practical resolution"); required(concern.reopen, "Reopen condition");
@@ -195,6 +286,7 @@ export class Engine {
       const c = w.concerns[concernID]; if (!c) throw new Error("Concern not found"); required(rationale, "Rationale");
       if (c.dispositionVersion === Number.MAX_SAFE_INTEGER) throw new Error("Concern proposal versions exhausted; preserve history and start a fresh workflow");
       c.dispositionVersion++; c.disposition = disposition; c.rationale = rationale; c.decisionMaker = "gm"; c.acknowledged = false; c.notificationDue = this.now() + this.reviewWindow; delete c.responseDue; delete c.notifiedAt; delete c.missingReason;
+      if (c.author === "gm") { c.acknowledged = true; delete c.notificationDue; return; }
       this.send(w, "gm", c.author, "disposition", `Proposed disposition version ${c.dispositionVersion}. Challenge or acknowledge it with rings.concern_response and proposal: ${c.dispositionVersion}.\n${JSON.stringify(c)}`, op, `proposal:${concernID}:${c.dispositionVersion}`);
     });
   }
@@ -336,6 +428,7 @@ export class Engine {
       if (seen.has(current.id)) return false;
       seen.add(current.id);
       const t: Assignment | undefined = w.assignments[current.assignment];
+      if (t?.supersededBy) return false;
       const states = reporting && current.id === actor.id ? ["running", "blocked"] : ["pending", "running", "reported"];
       if (!t || t.actor !== current.id || t.revision !== revision(w) || !states.includes(t.state)) return false;
       current = w.actors[t.owner];
@@ -344,6 +437,7 @@ export class Engine {
   }
   private commitment(w: Workflow, actor: Actor): void {
     this.noPendingHuman(w);
+    if (actor.assignment) { const t = w.assignments[actor.assignment]; if (t) requireDecisions(w, dependenciesFor(w, t.writes, t.decisions)); }
     if (actor.role !== "game-master" && !this.eligibleChain(w, actor)) throw new Error("Caller and every owner require current eligible assignments, not stale, blocked or accepted work");
   }
   private normalizeWrites(writes: string[]): string[] {
@@ -375,7 +469,7 @@ export class Engine {
   private availableWrites(w: Workflow, task: Assignment): void {
     const writes = this.normalizeWrites(task.writes);
     for (const other of Object.values(w.assignments)) {
-      if (other.id === task.id) continue;
+      if (other.id === task.id || other.supersededBy) continue;
       // A failed owner/worker is not proof that its shell or descendants stopped.
       // Reserve the whole declared owner scope until every recorded obligation
       // in its actor subtree is quiescent, even when the outcome is blocked.
@@ -513,17 +607,18 @@ export class Engine {
   }
   private checkEvidence(w: Workflow, ids: string[], assignment?: string): void {
     if (!ids.length) throw new Error("Acceptance requires passing evidence for the current revision. Select at least one current passing evidence ID.");
+    for (const id of ids) if (w.evidence[id]) requireDecisions(w, w.evidence[id]!.decisions);
     const invalid = ids.filter(id => !w.evidence[id] || w.evidence[id]!.revision !== revision(w) || w.evidence[id]!.result !== "pass" || (assignment !== undefined && ((!!w.evidence[id]!.retainedFrom && w.evidence[id]!.applicability?.assignment !== assignment) || w.evidence[id]!.sequence <= (w.assignments[assignment]?.reworkedAtSequence ?? 0))));
     if (invalid.length) throw new Error(`Acceptance requires passing evidence for the current revision. Invalid selected evidence: ${invalid.map(id => `${id} (${w.evidence[id]?.result ?? "missing"}, revision ${w.evidence[id]?.revision ?? "missing"})`).join(", ")}. Preserve baseline failures in the store and report text, but select only current passing evidence IDs for acceptance. No artifact path or identity format change can repair a failed selection.`);
   }
   accept(id: string, session: string, op: string, artifact: string, evidenceIDs: string[], summary: string): Workflow {
     return this.edit(id, session, op, ["game-master"], w => {
-      this.noPendingHuman(w); this.checkEvidence(w, evidenceIDs); required(summary, "Acceptance summary");
+      this.noPendingHuman(w); requireDecisions(w, decisionRefs(w)); this.checkEvidence(w, evidenceIDs); required(summary, "Acceptance summary");
       if (!evidenceIDs.some(id => w.evidence[id]!.identity === artifact)) throw new Error(`No integrated evidence has identity ${JSON.stringify(artifact)}. Record rings.evidence with identity exactly equal to this artifact revision key, then call rings.accept with the same artifact key. Other supporting evidence IDs can refer to component artifacts. Do not guess a different format.`);
       if (Object.keys(w.background).length) throw new Error("Background work remains active or unconfirmed");
       if (Object.values(w.cancellations).some(s => s !== "confirmed")) throw new Error("Cancellation remains unconfirmed");
       if (Object.values(w.dispatches).some(d => ["pending", "starting", "uncertain"].includes(d.state))) throw new Error("Native dispatch remains pending or uncertain");
-      if (Object.values(w.assignments).some(a => a.revision === revision(w) && a.state !== "accepted")) throw new Error("Outcomes remain unaccepted");
+      if (Object.values(w.assignments).some(a => a.revision === revision(w) && !obligationSatisfied(w, a))) throw new Error("Outcomes remain unaccepted");
       if (Object.values(w.concerns).some(c => c.disposition === "unresolved")) throw new Error("A concern lacks an explicit disposition");
       this.planOpportunities(w);
       if (Object.values(w.reviews).some(r => r.revision === revision(w) && (r.state === "pending" || (["missing", "unavailable"].includes(r.state) && !r.missingReason)))) throw new Error("A current review opportunity remains unclassified; record a response or bounded missing participation");
@@ -533,8 +628,8 @@ export class Engine {
       }
       if (Object.values(w.concerns).some(c => !c.acknowledged && c.notifiedAt === undefined && !c.missingReason)) throw new Error("A concern author still has an open response opportunity: disposition notification is unconfirmed");
       if (Object.values(w.concerns).some(c => !c.acknowledged && c.responseDue !== undefined)) throw new Error("A concern author still has an open response opportunity. Await the response or its bounded window. Approval is not required.");
-      const lastMutation = Math.max(0, ...Object.values(w.assignments).filter(a => a.revision === revision(w)).map(a => a.changedAtSequence ?? 0));
-      if (!evidenceIDs.some(id => { const e = w.evidence[id]!; return e.identity === artifact && !e.retainedFrom && e.sequence > lastMutation; })) throw new Error("Final integrated evidence must be a fresh original current observation after the last assignment mutation/acceptance, never carried evidence");
+      const lastMutation = Math.max(0, ...Object.values(w.assignments).filter(a => a.revision === revision(w)).map(a => a.changedAtSequence ?? 0), ...decisionRefs(w).map(r => decisionVersion(w, r.decision).sequence));
+      if (!evidenceIDs.some(id => { const e = w.evidence[id]!; return e.identity === artifact && !e.retainedFrom && e.sequence > lastMutation && decisionRefs(w).every(r => e.decisions?.some(d => d.decision === r.decision && d.version === r.version)); })) throw new Error("Final integrated evidence must be a fresh original current observation after the last assignment mutation/acceptance, never carried evidence");
       if (Object.values(w.messages).some(m => m.state === "sending")) throw new Error("Outbound delivery remains sending; reconcile before acceptance");
       if (Object.values(w.messages).some(m => m.state === "pending" && w.actors[m.to]?.sessionID && w.cancellations[w.actors[m.to]!.sessionID!] !== undefined)) throw new Error("Pending outbound delivery targets a cancellation obligation; reconcile before acceptance");
       const cancelledAtClose = Object.values(w.messages).filter(m => m.state === "pending" && m.kind !== "acceptance");

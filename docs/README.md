@@ -2,6 +2,7 @@
 
 Read the repository [README](../README.md) first. These guides describe the candidate contract; they do not certify a cutover.
 
+- [Autonomous decisions and recovery](autonomous-council.md): one questioning path, GM/Wizard resolution, dependency gates and same-session upgrade.
 - [Coordination](coordination.md): state, native admission, review windows, evidence, correction, and closure.
 - [Work hierarchy](work-hierarchy.md): current owner authority, dependency closure, scope, and native access boundaries.
 - [Wizards and disputes](wizards-and-disputes.md): direct responses, advisory dispositions, and independent investigation.

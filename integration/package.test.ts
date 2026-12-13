@@ -32,7 +32,7 @@ test("installed package loads and classifies a real native permission rejection 
         .map((file) => `examples/scenarios/${directory}/${file}`)),
     ...["README.md", "operator-guide.md", "implementation-status.md", "dependency-review.md",
       "writing-guide.md", "work-hierarchy.md", "wizards-and-disputes.md", "coordination.md", "tooling.md",
-      "limitations.md", "scenarios.md", "storage-recovery.md"].map((path) => `docs/${path}`),
+      "limitations.md", "scenarios.md", "storage-recovery.md", "autonomous-council.md"].map((path) => `docs/${path}`),
   ];
   assert.deepEqual(info.files.map((file: { path: string }) => file.path).sort(), expected.sort(),
     "The package must contain only the current runtime, example, and documentation");

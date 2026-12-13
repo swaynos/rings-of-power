@@ -1,5 +1,8 @@
 # Coordination contract
 
+For authoritative versioned decisions, dependent-work gates and same-session
+upgrade, also read [autonomous decisions and recovery](autonomous-council.md).
+
 The human owns the objective. One original Ash-nazg session receives it.
 A separate persistent Game Master coordinates work. The engine controls recorded transitions.
 

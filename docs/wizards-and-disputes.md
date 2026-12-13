@@ -12,7 +12,14 @@ The scheduler records an unanswered admitted window as missing response. Neither
 
 ## Independent Wizard investigation
 
-A Wizard needs a concrete unresolved concern and a response from **someone other than the concern author**. An author's self-response does not satisfy that gate. The engine verifies registered response identity; the responsible advocate's substantive response remains a process requirement, not proof of model honesty.
+GM can now register an execution ambiguity directly with `rings.investigate`;
+it need not wait for an Elven review concern. `kind=investigation` identifies a
+factual question without fabricated opposing advocates. `kind=dispute` retains
+the real non-author response requirement. Link the current decision/version
+when the finding will control dependent work. See the
+[autonomous-council contract](autonomous-council.md).
+
+For a contested claim, a Wizard needs a concrete unresolved concern and a response from **someone other than the concern author**. An author's self-response does not satisfy that gate. The engine verifies registered response identity; the responsible advocate's substantive response remains a process requirement, not proof of model honesty.
 
 Ask the actual advocate directly through the Game Master. Use the existing Ash-nazg session for the advocated approach. Do not commission a worker to impersonate the claimant or merely relay a reply.
 

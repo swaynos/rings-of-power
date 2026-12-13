@@ -20,6 +20,8 @@ import { isSupportedOpenCodeVersion } from "../src/plugin.js";
 const execute = promisify(execFile);
 const args = process.argv.slice(2);
 const watcherOnly = args.includes("--watcher-only");
+const projectPluginID = "rings-of-power.project";
+const projectOverlay = args.includes("--project-overlay");
 const option = (name: string) => { const i = args.indexOf(name); return i < 0 ? undefined : args[i + 1]; };
 assert.ok(option("--candidate"), "--candidate packed tarball or outside-repo installed package is required");
 const repo = await realpath(process.cwd());
@@ -80,9 +82,9 @@ import {buildPlugin} from ${JSON.stringify(pathToFileURL(runtime).href)};
 const epoch=${JSON.stringify(epoch)}, runtime=${JSON.stringify(runtime)}, trace=${JSON.stringify(trace)};
 const real=buildPlugin({statePath:${JSON.stringify(join(scratch, `store-${epoch}.sqlite`))}});
 const contract=Rpc.define({id:"rings-hot-swap-probe",methods:{inspect:{input:{type:"object",properties:{},additionalProperties:false},output:{type:"object",additionalProperties:true}}},events:{}});
-export default Plugin.define({id:"rings-of-power",effect:ctx=>Effect.gen(function*(){
+export default Plugin.define({id:${JSON.stringify(projectOverlay && epoch === "after" ? projectPluginID : "rings-of-power")},effect:ctx=>Effect.gen(function*(){
  const token=randomUUID();let ticks=0;let contexts=0;
- const emit=(kind,extra={})=>appendFileSync(trace,JSON.stringify({kind,epoch,token,pid:process.pid,runtime,at:Date.now(),...extra})+"\\n");
+ const emit=(kind,extra={})=>appendFileSync(trace,JSON.stringify({kind,epoch,token,pid:process.pid,runtime,location:ctx.location.directory,at:Date.now(),...extra})+"\\n");
  emit("load");yield* Effect.addFinalizer(()=>Effect.sync(()=>emit("finalize",{ticks,contexts})));
  yield* ctx.session.hook("title",event=>Effect.sync(()=>{event.result="Hot-swap rehearsal";}));
  yield* ctx.session.hook("context",event=>Effect.sync(()=>{contexts++;emit("context",{sessionID:event.sessionID,agent:event.agent,model:event.model});}));
@@ -129,7 +131,7 @@ const roles = ["rings-game-master", "rings-owner", "rings-worker", "rings-nenya"
 const allow = [{ action: "*", resource: "*", effect: "allow" }];
 function configuration(epoch: "before" | "after") {
   const modelIDs = ["keep-model", ...["root", "one", "two", "three"].flatMap(id => [`${id}-before`, `${id}-after`]), ...roles.map(role => `${role}-after`)];
-  return { $schema: "https://opencode.ai/config.json", plugins: [epoch === "before" ? oldPath : newPath], update: "disable", websearch: false, snapshots: false, warming: false, model: "counter/root-before", experimental: { subagent_depth: epoch === "before" ? 2 : 3 },
+  return { $schema: "https://opencode.ai/config.json", plugins: projectOverlay && epoch === "after" ? ["-rings-of-power", newPath] : [epoch === "before" ? oldPath : newPath], update: "disable", websearch: false, snapshots: false, warming: false, model: "counter/root-before", experimental: { subagent_depth: epoch === "before" ? 2 : 3 },
     policies: [{ action: "provider.use", resource: "*", effect: "deny" }, { action: "provider.use", resource: "counter", effect: "allow" }],
     providers: { counter: { package: "@opencode/ai/providers/openai-compatible/responses", settings: { baseURL: `http://127.0.0.1:${providerPort}/v1`, apiKey: "local-scripted-only", transport: "http" }, models: Object.fromEntries(modelIDs.map(id => [id, { capabilities: { tools: true } }])) } },
     agents: { build: { mode: "primary", model: `counter/root-${epoch}`, permissions: allow }, "ash-nazg": { mode: "primary", permissions: allow }, "unrelated-agent": { mode: "subagent", model: "counter/keep-model", description: "Preserve this unrelated configuration", permissions: allow },
@@ -138,10 +140,14 @@ function configuration(epoch: "before" | "after") {
 }
 const beforeConfig = configuration("before"); const afterConfig = configuration("after");
 assert.deepEqual(beforeConfig.providers, afterConfig.providers); assert.deepEqual(beforeConfig.policies, afterConfig.policies); assert.deepEqual(beforeConfig.agents["unrelated-agent"], afterConfig.agents["unrelated-agent"]);
-await writeFile(join(config, "opencode.json"), "{}\n", { mode: 0o600 });
+const globalConfigFile = join(config, "opencode.json");
+const globalConfigBytes = JSON.stringify(projectOverlay ? beforeConfig : {});
+await writeFile(globalConfigFile, globalConfigBytes, { mode: 0o600 });
+const unrelatedProject = join(scratch, "unrelated-project");
+await mkdir(unrelatedProject);
 const configFile = join(project, "opencode.json"); await writeFile(configFile, JSON.stringify(beforeConfig), { mode: 0o600 });
 await save("config-before.json", beforeConfig); await save("config-after.json", afterConfig);
-await execute("git", ["init", "--quiet", project], { env });
+await Promise.all([project, unrelatedProject].map(directory => execute("git", ["init", "--quiet", directory], { env })));
 const portProbe = tcpServer(); await new Promise<void>(ok => portProbe.listen(0, "127.0.0.1", ok)); const port = portProbe.address(); assert.ok(port && typeof port === "object"); const endpoint = `http://127.0.0.1:${port.port}`; await new Promise<void>(ok => portProbe.close(() => ok()));
 const query = `location%5Bdirectory%5D=${encodeURIComponent(project)}`;
 async function api(method: string, path: string, data?: unknown, tolerate = false): Promise<any> {
@@ -159,6 +165,7 @@ async function until(label: string, condition: () => Promise<any>, budget = 3000
 const probe = async () => { const value = await api("POST", `/api/rpc/rings-hot-swap-probe/inspect?${query}`, { input: {} }); return value.output ?? data(value); };
 const traceRows = async () => (await readFile(trace, "utf8")).trim().split("\n").filter(Boolean).map(line => JSON.parse(line));
 let server: ChildProcess | undefined; let closed = false; let result: Record<string, unknown> = { passed: false, artifacts, scratch, endpoint };
+let unrelatedProbeBefore: any;
 let continuity: { sessionID: string; shellID: string; shellPID: number; completed?: boolean } | undefined;
 async function snapshot(epoch: string) {
   const agents: Record<string, unknown> = {};
@@ -181,6 +188,15 @@ try {
   server.once("exit", () => { closed = true; });
   await until("isolated service", () => api("GET", "/api/info"));
   await until("before plugin/RPC", async () => { const p = await probe(); return p.epoch === "before" && p.ticks >= 2 && p; });
+  if (projectOverlay) {
+    const q = `location%5Bdirectory%5D=${encodeURIComponent(unrelatedProject)}`;
+    await save("native-unrelated-before.json", { plugins: await api("GET", `/api/plugin?${q}`), config: await api("GET", `/api/config?${q}`) });
+    unrelatedProbeBefore = await until("unrelated global plugin RPC", async () => {
+      const result = await api("POST", `/api/rpc/rings-hot-swap-probe/inspect?${q}`, { input: {} }, true);
+      return result.status === 200 && result.value.output;
+    });
+    assert.equal(unrelatedProbeBefore.epoch, "before");
+  }
   const initial = await snapshot("before"); assert.ok(isSupportedOpenCodeVersion(data(initial.info).version)); assert.deepEqual(data(initial.providers).map((p: any) => p.id), ["counter"]);
   for (const role of ["rings-game-master", "rings-nenya", "rings-vilya", "rings-narya"]) assert.equal((initial.agents[role] as any).model, undefined, `${role} unexpectedly had an explicit model before the swap`);
   const beforeStart = requests.length; const oldSession = await turn("build", "Before swap: native depth three must be denied at depth two");
@@ -232,7 +248,10 @@ try {
     continuity.completed = true; await save("unrelated-continuity.json", continuity);
   }
   const next = await snapshot("after"); assert.equal(data(next.info).version, data(initial.info).version); assert.deepEqual(data(next.providers).map((p: any) => p.id), ["counter"]);
-  const plugins = data(next.plugins); assert.equal(plugins.filter((p: any) => p.id === "rings-of-power").length, 1); assert.equal(plugins.find((p: any) => p.id === "rings-of-power").state.status, "active");
+  const plugins = data(next.plugins); const selectedID = projectOverlay ? projectPluginID : "rings-of-power";
+  assert.equal(plugins.filter((p: any) => p.id === selectedID).length, 1);
+  assert.equal(plugins.find((p: any) => p.id === selectedID).state.status, "active");
+  if (projectOverlay) assert.ok(!plugins.some((p: any) => p.id === "rings-of-power" && p.state.status === "active"), "Inherited global plugin remains active beside the project wrapper");
   const commands = data(next.commands); assert.equal(commands.filter((c: any) => c.name === "rings-doctor").length, 1);
   assert.deepEqual(next.agents["unrelated-agent"], initial.agents["unrelated-agent"]);
   const effectiveProject = (snapshot: typeof initial) => data(snapshot.effectiveConfig).find((entry: any) => entry.path === configFile).info;
@@ -248,9 +267,18 @@ try {
   assert.ok(requests.some(r => r.model === "root-after"));
   for (const role of ["rings-game-master", "rings-nenya", "rings-vilya", "rings-narya"]) assert.ok(requests.some(r => r.model === `${role}-after`));
   await until("new probe continues ticking after fresh turns", async () => { const p = await probe(); return p.token === current.token && p.ticks >= current.ticks + 3; });
-  const rows = await traceRows(); const active = new Set<string>(); let maxActiveScopes = 0;
+  assert.equal(await readFile(globalConfigFile, "utf8"), globalConfigBytes, "Unrelated global configuration changed");
+  if (projectOverlay) {
+    const q = `location%5Bdirectory%5D=${encodeURIComponent(unrelatedProject)}`;
+    const unchanged = (await api("POST", `/api/rpc/rings-hot-swap-probe/inspect?${q}`, { input: {} })).output;
+    assert.equal(unchanged.token, unrelatedProbeBefore.token, "Project overlay replaced another location's plugin scope");
+    assert.equal(unchanged.epoch, "before"); assert.equal(unchanged.runtime, beforeEntry);
+    assert.equal(unchanged.pid, current.pid);
+    await save("unrelated-location.json", { before: unrelatedProbeBefore, after: unchanged, globalConfigPreserved: true });
+  }
+  const rows = (await traceRows()).filter(r => r.location === project); const active = new Set<string>(); let maxActiveScopes = 0;
   for (const row of rows) { if (row.kind === "load") { active.add(row.token); maxActiveScopes = Math.max(maxActiveScopes, active.size); } if (row.kind === "finalize") active.delete(row.token); }
-  assert.equal(maxActiveScopes, 1, "Plugin scopes overlapped during same-ID replacement");
+  assert.equal(maxActiveScopes, 1, "Plugin scopes overlapped during verified replacement");
   assert.deepEqual([...active], [current.token], "More than one plugin probe scope remains active");
   const oldTokens = rows.filter(r => r.epoch === "before" && r.kind === "load").map(r => r.token);
   assert.ok(oldTokens.length > 0 && oldTokens.every(token => rows.some(r => r.token === token && r.kind === "finalize")), "Old scope finalizers did not run");
@@ -265,8 +293,11 @@ try {
   assert.equal(providerError, undefined); assert.deepEqual(await manifest(candidate), candidateFiles, "Candidate bytes changed during rehearsal");
   assert.deepEqual(await manifest(dirname(beforeEntry)), beforeFiles, "Preserved before-runtime bytes changed during rehearsal");
   await save("depth-after.json", { root: newSession.id, requests: requests.slice(afterStart) });
-  result = { ...result, passed: true, watcherOnly, unrelatedContinuity: continuity, serverPIDBefore: initial.probe.pid, serverPIDAfter: current.pid, sameEndpoint: endpoint, originalSpawnPID: server.pid, beforeEntry, afterEntry, archiveSHA, candidateSHA, oldScopeFinalized: true, onlyCurrentProbeActive: true, ringsRPCRegisteredBeforeAndAfter: true, maxActiveScopes, oldTimerCeasedAfterFinalization: true, oldContextHookRemoved: true, nativeDepthBefore: "level three denied at limit two", nativeDepthAfter: "level three local model actually invoked", nativeModelsUpdated: true, unrelatedConfigPreserved: true, localModelRequests: requests.length, paidModelRequests: 0, finalCandidateAcceptance: false, limits: ["Isolated service only; no claim about the healthy shared service or live cutover", "Probe timer shares the original effect scope; production scheduler internals are not patched", "Rehearsal proves this exact input candidate, not later source or packages", watcherOnly ? "Watcher-only replacement; unrelated native model and shell span replacement" : "One explicit location reload is tested; watcher-only reload latency is not isolated", "No active legacy workflow or old coordination store is migrated"] };
-} catch (error) { result.error = String(error); result.stack = error instanceof Error ? error.stack : undefined; process.exitCode = 1; }
+  result = { ...result, passed: true, watcherOnly, projectOverlay, globalConfigPreserved: true, projectPluginID: projectOverlay ? projectPluginID : "rings-of-power", unrelatedLocationPreserved: projectOverlay, unrelatedContinuity: continuity, serverPIDBefore: initial.probe.pid, serverPIDAfter: current.pid, sameEndpoint: endpoint, originalSpawnPID: server.pid, beforeEntry, afterEntry, archiveSHA, candidateSHA, oldScopeFinalized: true, onlyCurrentProbeActive: true, ringsRPCRegisteredBeforeAndAfter: true, maxActiveScopes, oldTimerCeasedAfterFinalization: true, oldContextHookRemoved: true, nativeDepthBefore: "level three denied at limit two", nativeDepthAfter: "level three local model actually invoked", nativeModelsUpdated: true, unrelatedConfigPreserved: true, localModelRequests: requests.length, paidModelRequests: 0, finalCandidateAcceptance: false, limits: ["Isolated service only; no claim about the healthy shared service or live cutover", "Probe timer shares the original effect scope; production scheduler internals are not patched", "Rehearsal proves this exact input candidate, not later source or packages", watcherOnly ? "Watcher-only replacement; unrelated native model and shell span replacement" : "One explicit location reload is tested; watcher-only reload latency is not isolated", "No active legacy workflow or old coordination store is migrated"] };
+} catch (error) {
+  result.error = String(error); result.stack = error instanceof Error ? error.stack : undefined; process.exitCode = 1;
+  await save("native-failure-state.json", { plugins: await api("GET", `/api/plugin?${query}`, undefined, true), config: await api("GET", `/api/config?${query}`, undefined, true) }).catch(() => {});
+}
 finally {
   releaseContinuity?.(); await writeFile(shellGate, "release\n");
   await save("model-requests.json", requests);

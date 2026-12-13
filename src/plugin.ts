@@ -6,6 +6,7 @@ import { homedir } from "node:os";
 import { isAbsolute, join } from "node:path";
 import { randomUUID } from "node:crypto";
 import { Engine, stable } from "./engine.js";
+import { answerReceipt, assertArtifactWrite, decisionVersion, openDecision, questionInput, receiptFromNativePart, settleQuestion, decisionSummary, questionFailureStatus, type DecisionInput, type HumanAnswer } from "./decisions.js";
 import { Store, StorageBlockedError, storeOpenDiagnostic } from "./store.js";
 import type { StoragePolicy } from "./storage-budget.js";
 import { toolInput } from "./tool-schema.js";
@@ -15,7 +16,7 @@ import { council, coordinationDigest } from "./view.js";
 import { Council } from "./rpc.js";
 import { outcomeEditor } from "./command-outcome.js";
 import { reduceHumanNative, resetStatusScope, statusEligible, stopBoundaryText } from "./human-status.js";
-import { Admissions, actorMode, admissionKey, authorizedActor, busy, confirmedAdmission, currentDispatch, definiteNativeRefusal, intersectNativePolicies, invalidateObserved, nativeEnvelopeText, nativeOutcome, noPending, observe, positiveEnvelopeReceipt, queueNativeNotice, readOnlyPermission, readOnlyTool, recoverIteration, terminalParentReceipt } from "./native-lifecycle.js";
+import { Admissions, actorMode, authority, admissionKey, authorizedActor, busy, confirmedAdmission, currentDispatch, definiteNativeRefusal, intersectNativePolicies, invalidateObserved, nativeEnvelopeText, nativeOutcome, noPending, observe, positiveEnvelopeReceipt, queueNativeNotice, readOnlyPermission, readOnlyTool, recoverIteration, terminalParentReceipt } from "./native-lifecycle.js";
 export { primaryAgent, roleAgents, ringsAgents } from "./roles.js";
 export const compatibility = { minimum: "2.4.3", tested: "2.4.5", reliabilityTested: "2.4.3", effect: "4.1.0" } as const;
 export const nativeValidation = (version: string): { note: string; issue?: string } => {
@@ -37,6 +38,12 @@ export const asToolError = <A, R>(effect: Effect.Effect<A, unknown, R>) => effec
 }));
 const text = Schema.String.check(Schema.isPattern(/\S/));
 const strings = Schema.Array(Schema.String);
+const decisionRef = Schema.Struct({ decision: text, version: Schema.Number });
+const decisionRefsInput = Schema.optionalKey(Schema.Array(decisionRef));
+const decisionInput = Schema.Struct({ key: text, question: text, owner: Schema.Literals(["gm", "wizard", "human"]), reason: text, paths: strings, options: Schema.Array(Schema.Struct({ label: text, description: text })) });
+function openImportedDecision(w: Workflow, input: DecisionInput, receipt: HumanAnswer) {
+  openDecision(w, input); settleQuestion(w, `decision-${input.key}`, 1, receipt);
+}
 const artifactKey = text.annotate({ description: "Exact artifact revision key or content hash. Reuse this same string in acceptance review artifact, integrated evidence identity, and final accept artifact. This is not a participant identity." });
 type NativeContext = Tool.Context;
 export const buildPlugin = (options: { statePath?: string; reviewWindow?: number; storageBudget?: StoragePolicy } = {}) => Plugin.define({
@@ -383,11 +390,12 @@ export const buildPlugin = (options: { statePath?: string; reviewWindow?: number
       })));
       return failures;
     });
-    const publicState = (s: Workflow) => ({ workflow: s.id, state: s.state, revision: revision(s), objective: s.objectives.at(-1), actors: s.actors, assignments: s.assignments, reviews: s.reviews, concerns: s.concerns, evidence: s.evidence, pendingHuman: s.humanInputs, dispatches: Object.values(s.dispatches).map(d => ({ id: d.id, actor: d.actor, state: d.state, sessionID: d.sessionID, observedSessions: d.observedSessions, generation: d.generation, revision: d.revision, reference: d.reference, error: d.error })), messages: Object.values(s.messages).map(m => ({ id: m.id, nativeID: m.nativeID, to: m.to, kind: m.kind, state: m.state, generation: m.generation, revision: m.revision, reference: m.reference, error: m.error })), cancellations: s.cancellations, background: s.background });
+    const publicState = (s: Workflow) => ({ workflow: s.id, state: s.state, revision: revision(s), coordination: s.coordination, authority: Object.fromEntries(Object.keys(s.actors).map(id => [id, authority(s, id)])), objective: s.objectives.at(-1), actors: s.actors, assignments: s.assignments, reviews: s.reviews, concerns: s.concerns, evidence: s.evidence, pendingHuman: s.humanInputs, dispatches: Object.values(s.dispatches).map(d => ({ id: d.id, actor: d.actor, state: d.state, sessionID: d.sessionID, observedSessions: d.observedSessions, generation: d.generation, revision: d.revision, reference: d.reference, error: d.error })), messages: Object.values(s.messages).map(m => ({ id: m.id, nativeID: m.nativeID, to: m.to, kind: m.kind, state: m.state, generation: m.generation, revision: m.revision, reference: m.reference, error: m.error })), cancellations: s.cancellations, background: s.background });
     const after = (w: Workflow, c: NativeContext) => Effect.gen(function* () {
+      yield* cancel(w.id);
       const attemptedFailures = yield* dispatchPending(w.id, c); yield* drain(w.id); const s = store.get(w.id)!;
       const failures = [...new Map([...Object.values(s.dispatches).filter(d => d.state === "failed" || d.state === "uncertain").map(d => ({ id: d.id, error: d.error })), ...attemptedFailures].map(f => [f.id, f])).values()];
-      return { content: JSON.stringify({ workflow: s.id, state: s.state, revision: revision(s), actors: Object.values(s.actors).map(a => ({ id: a.id, role: a.role, sessionID: a.sessionID })), assignments: Object.values(s.assignments).map(a => ({ id: a.id, actor: a.actor, state: a.state })), reviews: Object.values(s.reviews).map(r => ({ id: r.id, perspective: r.perspective, milestone: r.milestone, artifact: r.artifact, state: r.state })), concerns: Object.values(s.concerns).map(c => ({ id: c.id, disposition: c.disposition })), evidence: Object.values(s.evidence).map(e => ({ id: e.id, identity: e.identity, result: e.result })), failures }) };
+      return { content: JSON.stringify({ workflow: s.id, state: s.state, revision: revision(s), coordination: decisionSummary(s), authority: authority(s, engine.actor(s, c.sessionID).id), actors: Object.values(s.actors).map(a => ({ id: a.id, role: a.role, sessionID: a.sessionID })), assignments: Object.values(s.assignments).map(a => ({ id: a.id, actor: a.actor, state: a.state, supersededBy: a.supersededBy, decisions: a.decisions, scopeVersion: a.scopeVersion })), reviews: Object.values(s.reviews).map(r => ({ id: r.id, perspective: r.perspective, milestone: r.milestone, artifact: r.artifact, state: r.state })), concerns: Object.values(s.concerns).map(c => ({ id: c.id, disposition: c.disposition })), evidence: Object.values(s.evidence).map(e => ({ id: e.id, identity: e.identity, result: e.result })), failures }) };
     });
     yield* ctx.agent.transform(editor => {
       editor.update(primaryAgent, a => { a.name = Agent.Name.make("Ash-nazg"); a.hidden = false; a.mode = "primary"; a.description = descriptions[primaryAgent]!; });
@@ -401,6 +409,10 @@ export const buildPlugin = (options: { statePath?: string; reviewWindow?: number
         return;
       }
       if (initializationBlocked.has(w.id)) { event.effect = "deny"; event.message = "Rings native status initialization is unverified; managed authority remains blocked. Use /rings-doctor."; return; }
+      if (event.action === "edit") {
+        try { assertArtifactWrite(w, engine.actor(w, event.sessionID).id, event.resources); }
+        catch (error) { event.effect = "deny"; event.message = String(error); return; }
+      }
       if (event.sessionID === w.root) {
         if (w.state === "stopped" && !readOnlyPermission(event.action)) event.effect = "deny";
         return;
@@ -441,6 +453,14 @@ export const buildPlugin = (options: { statePath?: string; reviewWindow?: number
         // obligations, never an unregistered escape from the model-step fence.
         if (!Object.values(w.actors).some(a => a.sessionID === event.sessionID)) return yield* Effect.interrupt;
         const actor = engine.actor(w, event.sessionID);
+        // Only the decision-bound native adapter may invoke a question. Hiding
+        // is convenience; execute.before independently enforces the rule.
+        delete event.tools.question;
+        event.system.push({ type: "text", text: `Authoritative actor authority: ${JSON.stringify(authority(w, actor.id))}. Decision details are shared through rings.status; the digest below identifies current versions. Do not infer a parent fence from reported children. Decisions are not humanInputs: a pending question holds only its recorded dependents.` });
+        if (!w.coordination) {
+          for (const name of Object.keys(event.tools)) if (!readOnlyTool(name)) delete event.tools[name];
+          event.system.push({ type: "text", text: "Existing history is supported but new coordination needs explicit human /rings-stop then /rings-upgrade. Do not start a replacement workflow." });
+        }
         // A stopped root can answer status questions. Its tools still cannot dispatch.
         if (w.state !== "active" && actor.role !== "ash-nazg" || w.state === "stopped" && !mayRunStatus(w)) return yield* Effect.interrupt;
         if (actor.role !== "ash-nazg") {
@@ -474,11 +494,23 @@ export const buildPlugin = (options: { statePath?: string; reviewWindow?: number
         if (!readOnlyTool(event.tool)) store.assertResources();
         const actor = engine.actor(w, event.sessionID);
         const mode = actorMode(w, actor.id);
+        if (event.tool === "question") throw new Error("One human interface: use direct rings_decision_ask from original Ash for an existing human-owned decision. GM resolves delegated choices or commissions a Wizard; do not open a second dialog.");
+        if (!w.coordination && !readOnlyTool(event.tool)) throw new Error("Existing workflow needs explicit stopped /rings-upgrade; history is preserved");
         if ((w.state === "stopped" && actor.role === "ash-nazg" || mode === "readonly") && !readOnlyTool(event.tool)) throw new Error("This actor is read-only; execute, shell, edit and unknown/MCP tools require explicit resume or rework");
         if (mode === "fenced" && actor.role !== "ash-nazg") throw new Error("Actor has uncertain or cancelled native authority; human reconciliation is required");
         if (actor.role !== "ash-nazg" && (w.state !== "active" || !!w.cancellations[event.sessionID] || !noPending(w) || actor.assignment && (w.assignments[actor.assignment]?.state === "stale" || w.assignments[actor.assignment]?.revision !== revision(w)))) throw new Error("Managed actor is fenced by workflow lifecycle or pending human classification");
       }
     })));
+    const quiescent = (w: Workflow, assignment: string) => Effect.gen(function* () {
+      const t = w.assignments[assignment]; if (!t) throw new Error("Assignment missing");
+      const actors = new Set([t.actor]);
+      for (let size = -1; size !== actors.size;) { size = actors.size; for (const a of Object.values(w.actors)) if (actors.has(a.parent)) actors.add(a.id); }
+      const ds = Object.values(w.dispatches).filter(d => actors.has(d.actor));
+      const sessions = new Set([...Object.values(w.actors).filter(a => actors.has(a.id)).flatMap(a => a.sessionID ? [a.sessionID] : []), ...ds.flatMap(d => [...d.observedSessions ?? [], ...d.sessionID ? [d.sessionID] : []])]);
+      if (ds.some(d => ["pending", "starting", "uncertain"].includes(d.state)) || Object.values(w.background).some(b => sessions.has(b.sessionID)) || [...sessions].some(s => w.cancellations[s] && w.cancellations[s] !== "confirmed")) throw new Error("Owned native work is not quiescent; yield and inspect its actual outcome");
+      for (const sid of sessions) if (busy(yield* ctx.session.get({ sessionID: Session.ID.make(sid) }), DateTime.toEpochMillis)) throw new Error("Reporter/descendant remains busy; yield until native idle");
+      if (store.get(w.id)!.sequence !== w.sequence) throw new Error("Workflow changed during quiescence inspection; inspect again");
+    });
     yield* ctx.tool.transform(editor => {
       editor.namespace({ name: "rings", description: "Current-schema council coordination. Identity is derived from the calling session." });
       editor.add({ name: "control", description: "Direct read-only Rings control: status; original-Ash human classification; or an attributed clarification message. Never runs arbitrary code.", input: toolInput(Schema.Struct({ action: Schema.Literals(["status", "classify", "message"]), source: Schema.optionalKey(text), effect: Schema.optionalKey(Schema.Literals(["conversation", "correction"])), affected: Schema.optionalKey(strings), to: Schema.optionalKey(text), text: Schema.optionalKey(text) })), options: { namespace: "rings", codemode: false, permission: "read" }, execute: (i, c) => asToolError(Effect.gen(function* () {
@@ -496,6 +528,43 @@ export const buildPlugin = (options: { statePath?: string; reviewWindow?: number
         if (next.state === "stopped") return { content: JSON.stringify(publicState(next)) };
         return yield* after(next, c);
       })) });
+      editor.add({ name: "decision_open", description: "GM registers one stable decision key, authority and protected artifact paths. Reuse existing decisions; ordinary judgment belongs to GM, unresolved delegated disputes to Wizards, human questions only for genuinely reserved choices.", input: toolInput(decisionInput), options: { namespace: "rings", codemode: true, pinned: true }, execute: (i, c) => asToolError(Effect.gen(function* () {
+        const w = yield* current(c.sessionID); return yield* after(yield* sync(() => engine.decisionOpen(w.id, c.sessionID, op(c), { ...i, paths: [...i.paths], options: [...i.options] })), c);
+      })) });
+      editor.add({ name: "decision_resolve", description: "GM settles a delegated decision with a rationale. Wizard-owned decisions require an accepted investigation and disposition. Human-owned decisions require the native Ash question receipt, never participant prose.", input: toolInput(Schema.Struct({ decision: text, version: Schema.Number, answer: text, rationale: text })), options: { namespace: "rings", codemode: true, pinned: true }, execute: (i, c) => asToolError(Effect.gen(function* () { const w = yield* current(c.sessionID); return yield* after(yield* sync(() => engine.decisionResolve(w.id, c.sessionID, op(c), i.decision, i.version, i.answer, i.rationale)), c); })) });
+      editor.add({ name: "decision_reopen", description: "GM reopens a resolved decision only for new evidence or a changed requirement. Invalidates dependent work, not unrelated checks. Pending/unknown questions must first be reconciled.", input: toolInput(Schema.Struct({ decision: text, version: Schema.Number, reason: text })), options: { namespace: "rings", codemode: true, pinned: true }, execute: (i, c) => asToolError(Effect.gen(function* () { const w = yield* current(c.sessionID); return yield* after(yield* sync(() => engine.decisionReopen(w.id, c.sessionID, op(c), i.decision, i.version, i.reason)), c); })) });
+      editor.add({ name: "investigate", description: "GM registers a concrete execution ambiguity or disagreement for a fresh Wizard. kind=dispute requires a real non-author response; kind=investigation must not fabricate an opposing advocate. Returns the exact concern ID for assign(role=wizard).", input: toolInput(Schema.Struct({ property: text, claim: text, evidence: strings, resolution: text, reopen: text, kind: Schema.Literals(["investigation", "dispute"]), decision: Schema.optionalKey(decisionRef) })), options: { namespace: "rings", codemode: true, pinned: true }, execute: (i, c) => asToolError(Effect.gen(function* () { const w = yield* current(c.sessionID); return yield* after(yield* sync(() => engine.investigate(w.id, c.sessionID, op(c), { ...i, evidence: [...i.evidence] })), c); })) });
+      editor.add({ name: "supersede", description: "Replace an unsuccessful owned assignment after verified native quiescence. Preserve its failure; its obligation is satisfied only when its replacement is accepted. Never silently drop an outcome.", input: toolInput(Schema.Struct({ assignment: text, replacement: text, rationale: text })), options: { namespace: "rings", codemode: true, pinned: true }, execute: (i, c) => asToolError(Effect.gen(function* () { const w = yield* current(c.sessionID); yield* quiescent(w, i.assignment); return yield* after(yield* sync(() => engine.supersede(w.id, c.sessionID, op(c), i.assignment, i.replacement, i.rationale)), c); })) });
+      editor.add({ name: "decision_ask", description: "Only original Ash: ask the one already registered human-owned decision/version. Native answers are stored automatically. Do not retry pending or unknown questions; inspect/reconcile their receipt. GM stays available for independent work.", input: toolInput(Schema.Struct({ decision: text, version: Schema.Number })), options: { namespace: "rings", codemode: false }, execute: (i, c) => { let ownsQuestion = false; return asToolError(Effect.gen(function* () {
+        const w = yield* current(c.sessionID);
+        const origin = { sessionID: c.sessionID, messageID: c.messageID, callID: c.id };
+        const native = (yield* ctx.tool.list()).find(t => t.id === "question");
+        if (!native) throw new Error("Native question executor unavailable; no dialog or intent was created");
+        const claim = yield* sync(() => engine.questionClaim(w.id, c.sessionID, op(c, ":intent"), i.decision, i.version, origin));
+        if (!claim.applied) throw new Error("Native question intent was already claimed; inspect its receipt, never replay");
+        ownsQuestion = true;
+        const input = questionInput(decisionVersion(store.get(w.id)!, i.decision, i.version));
+        // As with native subagent admission, call its registered executor with
+        // the real caller. Its own native permission and modal checks still run.
+        const result = yield* native.execute(input, c);
+        const receipt = yield* sync(() => answerReceipt(origin, input, result.output ?? result.metadata));
+        // Persist native progress first, so interruption before the council
+        // transaction still leaves a recoverable answer outside this store.
+        yield* c.progress({ ringsDecisionAnswer: receipt });
+        const settled = yield* sync(() => engine.questionSettle(w.id, c.sessionID, op(c, ":answer"), i.decision, i.version, receipt));
+        if (settled.state === "active") yield* drain(w.id);
+        return { content: JSON.stringify({ decision: i.decision, version: i.version, resolution: decisionVersion(settled, i.decision, i.version) }), metadata: { ringsDecisionAnswer: receipt } };
+      }).pipe(Effect.onExit(exit => exit._tag === "Failure" ? sync(() => {
+        if (!ownsQuestion) return;
+        const w = store.forSession(c.sessionID); if (!w?.coordination) return;
+        const v = decisionVersion(w, i.decision, i.version);
+        if (v.status === "asking") store.change(w.id, op(c, ":terminal-question"), s => {
+          const status = questionFailureStatus(Cause.squash(exit.cause));
+          decisionVersion(s!, i.decision, i.version).status = status;
+          if (s!.state === "active") queueNativeNotice(s!, "gm", "decision-question-ended", `Decision ${i.decision}@${i.version}: ${status}. Inspect its native receipt; do not ask again or infer an answer.`, op(c, ":terminal-question"));
+          return s!;
+        });
+      }).pipe(Effect.catch(() => Effect.void)) : Effect.void))); } });
       editor.add({ name: "start", description: "Start one council for the current human objective. Only Ash-nazg can call this tool.", input: toolInput(Schema.Struct({ interpretation: text, constraints: Schema.String, acceptance: text })), options: { namespace: "rings", codemode: true, pinned: true }, execute: (input, c) => asToolError(Effect.gen(function* () {
         if (c.agent !== primaryAgent) throw new Error("Only the human-facing Ash-nazg can start a workflow");
         const root = yield* ctx.session.get({ sessionID: c.sessionID });
@@ -521,10 +590,10 @@ export const buildPlugin = (options: { statePath?: string; reviewWindow?: number
         if (!Object.values(w.dispatches).some(d => d.state === "pending" && w.actors[d.parent]?.sessionID === c.sessionID)) return { content: "No safe pending dispatch belongs to this parent. Unknown native starts require human reconciliation." };
         return yield* after(w, c);
       })) });
-      editor.add({ name: "plan", description: "Create all Three review opportunities for a plan, material change, or integrated acceptance.", input: toolInput(Schema.Struct({ milestone: Schema.Literals(["plan", "change", "acceptance"]), artifact: artifactKey, question: text })), options: { namespace: "rings", codemode: true, pinned: true }, execute: (i, c) => asToolError(Effect.gen(function* () { const w = yield* current(c.sessionID); return yield* after(yield* sync(() => engine.plan(w.id, c.sessionID, op(c), i.milestone, i.artifact, i.question)), c); })) });
+      editor.add({ name: "plan", description: "Create all Three review opportunities for a plan, material change, or integrated acceptance.", input: toolInput(Schema.Struct({ milestone: Schema.Literals(["plan", "change", "acceptance"]), artifact: artifactKey, question: text, decisions: decisionRefsInput })), options: { namespace: "rings", codemode: true, pinned: true }, execute: (i, c) => asToolError(Effect.gen(function* () { const w = yield* current(c.sessionID); return yield* after(yield* sync(() => engine.plan(w.id, c.sessionID, op(c), i.milestone, i.artifact, i.question, i.decisions ? [...i.decisions] : undefined)), c); })) });
       editor.add({ name: "message", description: "Send an attributed message. Most participants address gm; the Game Master can address all actors.", input: toolInput(Schema.Struct({ to: text, text })), options: { namespace: "rings", codemode: true, pinned: true }, execute: (i, c) => asToolError(Effect.gen(function* () { const w = yield* current(c.sessionID); return yield* after(yield* sync(() => engine.message(w.id, c.sessionID, op(c), i.to, i.text)), c); })) });
       // Optional for ordinary worker/owner assignments; a Wizard needs an exact concern reference.
-      editor.add({ name: "assign", description: "Assign a bounded worker, owned outcome, or concrete Wizard investigation. Native permission and depth checks apply.", input: toolInput(Schema.Struct({ role: Schema.Literals(["owner", "worker", "wizard"]), objective: text, boundaries: text, acceptance: text, dependencies: strings, writes: strings, dispute: Schema.optionalKey(text.annotate({ description: "For a Wizard, the EXACT existing concern ID (concern-...) from rings.status/the review record. Never the question, claim, or descriptive prose. The concern must remain unresolved and have a direct response attempt." })) })), options: { namespace: "rings", codemode: true, pinned: true }, execute: (i, c) => asToolError(Effect.gen(function* () { const w = yield* current(c.sessionID); return yield* after(yield* sync(() => engine.assign(w.id, c.sessionID, op(c), { ...i, dependencies: [...i.dependencies], writes: [...i.writes] })), c); })) });
+      editor.add({ name: "assign", description: "Assign bounded work. Declare decisions for conceptual dependencies; protected write paths infer references too. Use an empty decision list only for independent work. Native permission and depth checks apply.", input: toolInput(Schema.Struct({ role: Schema.Literals(["owner", "worker", "wizard"]), objective: text, boundaries: text, acceptance: text, dependencies: strings, writes: strings, decisions: decisionRefsInput, dispute: Schema.optionalKey(text.annotate({ description: "For a Wizard, the EXACT existing concern ID (concern-...) from rings.status/the review record. Never the question, claim, or descriptive prose. The concern must remain unresolved and have a direct response attempt." })) })), options: { namespace: "rings", codemode: true, pinned: true }, execute: (i, c) => asToolError(Effect.gen(function* () { const w = yield* current(c.sessionID); return yield* after(yield* sync(() => engine.assign(w.id, c.sessionID, op(c), { ...i, decisions: i.decisions ? [...i.decisions] : undefined, dependencies: [...i.dependencies], writes: [...i.writes] })), c); })) });
       editor.add({ name: "evidence", description: "Record an observed check. This is evidence reported by an actor, not independent acceptance.", input: toolInput(Schema.Struct({ artifact: text.annotate({ description: "Source path or description of the checked artifact." }), identity: artifactKey, method: text, result: Schema.Literals(["pass", "fail", "unverified"]), behavior: text, limits: Schema.String })), options: { namespace: "rings", codemode: true, pinned: true }, execute: (i, c) => asToolError(Effect.gen(function* () { const w = yield* current(c.sessionID); const next = yield* sync(() => engine.evidence(w.id, c.sessionID, op(c), i)); return { content: JSON.stringify({ evidenceID: `evidence-${stable(op(c))}`, workflow: next.id }) }; })) });
       editor.add({ name: "result", description: "Report an assigned outcome with current passing evidence IDs for acceptance. Preserve baseline failure IDs in report text, not in the acceptance evidence selection. This does not accept the outcome.", input: toolInput(Schema.Struct({ assignment: text, report: text, evidence: strings })), options: { namespace: "rings", codemode: true, pinned: true }, execute: (i, c) => asToolError(Effect.gen(function* () { const w = yield* current(c.sessionID); return yield* after(yield* sync(() => engine.result(w.id, c.sessionID, op(c), i.assignment, i.report, [...i.evidence])), c); })) });
       editor.add({ name: "accept_assignment", description: "Accept an owned reported assignment only after native reporter/descendant quiescence and passing current evidence.", input: toolInput(Schema.Struct({ assignment: text })), options: { namespace: "rings", codemode: true, pinned: true }, execute: (i, c) => asToolError(Effect.gen(function* () {
@@ -544,7 +613,7 @@ export const buildPlugin = (options: { statePath?: string; reviewWindow?: number
         if (store.get(w.id)!.sequence !== w.sequence) throw new Error("Workflow changed during reporter quiescence inspection; retry");
         return yield* after(engine.acceptAssignment(w.id, c.sessionID, op(c), i.assignment), c);
       })) });
-      editor.add({ name: "rework", description: "Request repair in the same current assignment and actor session.", input: toolInput(Schema.Struct({ assignment: text, text })), options: { namespace: "rings", codemode: true, pinned: true }, execute: (i, c) => asToolError(Effect.gen(function* () { const w = yield* current(c.sessionID); return yield* after(yield* sync(() => engine.rework(w.id, c.sessionID, op(c), i.assignment, i.text)), c); })) });
+      editor.add({ name: "rework", description: "Request repair in the same current assignment and actor session.", input: toolInput(Schema.Struct({ assignment: text, text, writes: Schema.optionalKey(strings), decisions: decisionRefsInput })), options: { namespace: "rings", codemode: true, pinned: true }, execute: (i, c) => asToolError(Effect.gen(function* () { const w = yield* current(c.sessionID); yield* quiescent(w, i.assignment); return yield* after(yield* sync(() => engine.rework(w.id, c.sessionID, op(c), i.assignment, i.text, { writes: i.writes ? [...i.writes] : undefined, decisions: i.decisions ? [...i.decisions] : undefined })), c); })) });
       const concern = Schema.Struct({ property: text, claim: text, evidence: strings.annotate({ description: "Exact EXISTING evidence IDs returned by rings.evidence, not file paths, line citations, or invented IDs. Put ordinary source citations in response/claim. If an ID is needed, perform and record the actual check first under existing permissions; do not coerce references, auto-empty evidence, or suppress true concerns." }), resolution: text, reopen: text });
       editor.add({ name: "review_result", description: "Answer your review opportunity. A concern, supported endorsement, or scoped no-concern response is valid.", input: toolInput(Schema.Struct({ review: text, response: text, concern: Schema.optionalKey(concern) })), options: { namespace: "rings", codemode: true, pinned: true }, execute: (i, c) => asToolError(Effect.gen(function* () { const w = yield* current(c.sessionID); return yield* after(yield* sync(() => engine.reviewResult(w.id, c.sessionID, op(c), i.review, i.response, i.concern ? { ...i.concern, evidence: [...i.concern.evidence] } : undefined)), c); })) });
       editor.add({ name: "concern_response", description: "Respond to a concern. A disposed proposal requires its exact current proposal version. Success already notifies GM; do not duplicate an unchanged response with rings.message. New material facts, questions, or blockers may need a further message. A real advocate response is still required before a Wizard investigation.", input: toolInput(Schema.Struct({ concern: text, text, reopen: Schema.Boolean, proposal: Schema.optionalKey(Schema.Number) })), options: { namespace: "rings", codemode: true, pinned: true }, execute: (i, c) => asToolError(Effect.gen(function* () { const w = yield* current(c.sessionID); return yield* after(yield* sync(() => engine.respond(w.id, c.sessionID, op(c), i.concern, i.text, i.reopen, i.proposal)), c); })) });
@@ -591,6 +660,7 @@ export const buildPlugin = (options: { statePath?: string; reviewWindow?: number
         if (w && initializationBlocked.has(w.id)) issues.push("Native status receipt initialization failed. Repair its store error before a controlled plugin reload; do not reset or replay.");
         if (session.metadata?.ringsControl) issues.push("Legacy session is read-only. Start fresh.");
       }
+      if (w && !w.coordination) issues.push("Existing council needs stopped /rings-upgrade; its history is preserved");
       if (w && Object.keys(w.background).length) issues.push("Background work remains active or unconfirmed");
       if (w) for (const [sid, state] of Object.entries(w.cancellations)) if (state !== "confirmed") {
         const retry = cancellationRetries.get(`${w.id}:${sid}`);
@@ -599,7 +669,7 @@ export const buildPlugin = (options: { statePath?: string; reviewWindow?: number
       if (scheduler.lastError) issues.push(`Scheduler: ${scheduler.lastError}`);
       if (w?.rootStatus?.problem) issues.push(`Read-only status receipt: ${w.rootStatus.problem}`);
       if (w) for (const d of Object.values(w.dispatches)) if (["uncertain", "failed", "pending"].includes(d.state)) issues.push(`${d.id}: ${d.state} ${d.error ?? ""}`);
-      return `## Rings Doctor: ${issues.length ? "ISSUES" : "OK"}\nRelease: ${RELEASE}\nSchema: ${SCHEMA} (current only)\nOpenCode: ${ctx.app.version}\nNative validation: ${validation.note}\nLoaded package: ${import.meta.url}\nStorage: ${JSON.stringify(storage ?? { scope: "memory" })}\nStore: ${path}\nWorkflow: ${w?.id ?? (workflowUnavailable ? "unavailable; indexed record invalid" : "not started")}\nScheduler last successful tick: ${scheduler.lastSuccessfulTick || "not yet"}; failures: ${scheduler.failures}\n${issues.map(i => "- " + i).join("\n")}\nConfiguration checks do not prove model judgment or runtime depth.`;
+      return `## Rings Doctor: ${issues.length ? "ISSUES" : "OK"}\nRelease: ${RELEASE}\nSchema: ${SCHEMA} (current only); decisions contract: ${w?.coordination?.version ?? "upgrade-required/not-started"}\nOpenCode: ${ctx.app.version}\nNative validation: ${validation.note}\nLoaded package: ${import.meta.url}\nStorage: ${JSON.stringify(storage ?? { scope: "memory" })}\nStore: ${path}\nWorkflow: ${w?.id ?? (workflowUnavailable ? "unavailable; indexed record invalid" : "not started")}\nScheduler last successful tick: ${scheduler.lastSuccessfulTick || "not yet"}; failures: ${scheduler.failures}\n${issues.map(i => "- " + i).join("\n")}\nConfiguration checks do not prove model judgment or runtime depth.`;
     });
     yield* ctx.rpc.register(Council, {
       council: input => Effect.gen(function* () {
@@ -615,6 +685,42 @@ export const buildPlugin = (options: { statePath?: string; reviewWindow?: number
       // Wrap every human command, not only storage recovery. Receipts live in
       // native session metadata, outside the possibly unavailable Rings store.
       const editor = outcomeEditor(ctx.session, nativeEditor);
+      editor.add({ name: "rings-upgrade", description: "Explicit stopped original-root upgrade to the additive decisions contract; verifies retained history without deleting or rewriting it. Never resumes.", execute: ({ sessionID }) => Effect.gen(function* () {
+        const w = yield* current(sessionID);
+        if (w.root !== sessionID || w.state !== "stopped") throw new Error("Stop the original workflow before upgrade");
+        if (Object.values(w.cancellations).some(s => s !== "confirmed") || Object.keys(w.background).length || Object.values(w.dispatches).some(d => ["pending", "starting", "uncertain"].includes(d.state))) throw new Error("Reconcile outstanding native work before upgrade");
+        for (const a of Object.values(w.actors)) if (a.sessionID && a.sessionID !== sessionID && busy(yield* ctx.session.get({ sessionID: Session.ID.make(a.sessionID) }), DateTime.toEpochMillis)) throw new Error("Managed actor still busy");
+        yield* sync(() => engine.upgradeCoordination(w.id, sessionID, `human-upgrade:${randomUUID()}`));
+        return "Decision contract upgraded; original history and identities preserved. Workflow remains stopped.";
+      }) });
+      editor.add({ name: "rings-decision-import", description: "Original stopped root imports one exact native question receipt without asking again. JSON {key,message,call,reason,paths}. Reads native metadata, never trusts a participant summary.", execute: ({ sessionID, prompt }) => Effect.gen(function* () {
+        const w = yield* current(sessionID);
+        if (w.root !== sessionID || w.state !== "stopped" || !w.coordination) throw new Error("Import requires the upgraded original stopped root");
+        const input = JSON.parse(prompt.text) as { key: string; message: string; call: string; reason: string; paths: string[] };
+        const history = yield* ctx.session.context({ sessionID });
+        const m = history.find(m => m.id === input.message);
+        const part = m?.type === "assistant" ? m.content.find(p => p.type === "tool" && p.id === input.call) : undefined;
+        const origin = { sessionID, messageID: input.message, callID: input.call };
+        const receipt = receiptFromNativePart(part, origin);
+        const nativeInput = receipt.input;
+        const questions = (nativeInput as { questions?: Array<{ question: string; options: DecisionInput["options"] }> })?.questions;
+        const q = questions?.length === 1 ? questions[0] : undefined;
+        if (!q) throw new Error("Import requires one exact native question, not an ambiguous questionnaire");
+        const id = `decision-${input.key}`;
+        yield* sync(() => store.change(w.id, `human-decision-import:${input.message}:${input.call}`, state => {
+          if (!state || state.state !== "stopped" || state.root !== sessionID) throw new Error("Workflow changed during import");
+          const existing = state.coordination!.decisions[id];
+          if (existing) {
+            settleQuestion(state, id, existing.current, receipt);
+            return state;
+          }
+          // Preserve native question wording/header exactly, including old dialogs.
+          const def: DecisionInput = { key: input.key, question: q.question, options: q.options, owner: "human", reason: input.reason, paths: input.paths };
+          openImportedDecision(state, def, receipt);
+          return state;
+        }));
+        return `Imported ${id} from native ${input.message}/${input.call}; workflow remains stopped. Earlier choices remain in native history.`;
+      }) });
       editor.add({ name: "rings-resource-clear", description: "Human-only removal of a verified healthy storage fence. Does not clear Stop or reconcile unknown operations.", execute: ({ sessionID }) => Effect.gen(function* () {
         const w = store.forSession(sessionID);
         const session = yield* ctx.session.get({ sessionID });
