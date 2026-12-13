@@ -157,9 +157,9 @@ export const buildPlugin = (options: { statePath?: string; reviewWindow?: number
             const native = yield* ctx.session.get({ sessionID: Session.ID.make(sid) });
             let idle = !busy(native, DateTime.toEpochMillis);
             let joined = false;
-            if (!idle && w.state === "closed") {
+            if (!idle && (w.state === "closed" || w.state === "stopped")) {
               const busyAtInspection = native.time.busy && DateTime.toEpochMillis(native.time.busy);
-              // A queued post-close wake is fenced at context preparation. The
+              // A queued post-Stop/close wake is fenced at context preparation. The
               // native coordinator can finish that interrupted run without
               // updating its historical busy/idle projection. Do not infer idle
               // from interrupt's acknowledgement or active-list absence: join

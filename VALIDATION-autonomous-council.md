@@ -3,7 +3,7 @@
 Recorded 2026-12-13T08:28:45.895466+00:00. This is observed release evidence, not independent
 human acceptance or authorization to resume a stopped workflow.
 
-## Exact candidate
+## Initial published candidate (`0485e38`)
 
 - Packed archive SHA-256: `f3d279b00dfff5749fd4b103101bf74de8daf69e11f9ea3e481af8862e2a9939`.
 - Proteus: Node 24.22.1, actual OpenCode 2.4.5 (SDK pinned at 2.4.3).
@@ -74,3 +74,29 @@ stopped-root cutover are separate subsequent observations. Do not infer them
 from these Proteus results. Existing history is additive; unknown operations
 remain blocked. Native edit boundaries are enforced, not arbitrary-shell
 sandboxing. Human resume remains explicit.
+
+
+## Stopped-root recovery follow-up
+
+The local OpenCode 2.4.3 checks of the initial package passed (all 70 SDK
+integrations, terminal Stop/recovery, wrapper and both watcher rehearsals).
+The actual original-root Stop then exposed a real lifecycle gap: a fenced
+native wake can leave historical busy metadata after its coordinator has
+already joined idle. Cancellation recovery accepted positive bounded joins
+for closed workflows, but not for stopped workflows. The original Stop was
+retained, and its unconfirmed root cancellation was not manually cleared.
+
+The additive follow-up extends that same guarded interrupt/join recovery to
+stopped workflows. Existing generation, revision, sequence, admission and
+busy-epoch checks remain; fresh human read-only status turns are not interrupted.
+Native timestamps and Stop/resume authority are not rewritten. A real SDK
+regression reproduces the failure before the fix and passes after it, preserving
+Stop, actor identities and the native busy projection with zero post-Stop model
+requests. Proteus source verification passes **318 unit tests (one existing
+platform skip) and all 71 integrations**. The baseline and fixed logs are under
+`.artifacts/autonomous-recovery-stop-join/`.
+
+Exact replacement-package, bounded model-trial, hosted-CI and final local/live
+cutover observations are separate records in that follow-up artifact directory
+and the local cutover directory. They must not be inferred from this source-suite
+pass or substituted for the initial package's retained failures above.

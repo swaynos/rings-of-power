@@ -131,6 +131,50 @@ test("post-closure cancellation recovers native context interruption with stale 
   }))); } finally { store.close(); await preserveRecovery(f.root, "post-closure-cancellation"); }
 });
 
+test("stopped root cancellation joins a fenced native wake without inference or manual fence clearing", { timeout: 30000 }, async () => {
+  let store!: Store; let requests = 0; let started = false; let stoppedRequests = 0;
+  const f = await fixture(async body => {
+    const n = ++requests;
+    if (store?.list()[0]?.state === "stopped") stoppedRequests++;
+    if (body.model === "ash-nazg" && !started) {
+      started = true;
+      return response(n, { name: "rings_start", arguments: { interpretation: "Stopped-root native idle recovery", constraints: "No artifact writes, resume or paid inference", acceptance: "Fenced native wake settles cancellation without rewriting native time" } });
+    }
+    return response(n);
+  });
+  store = new Store(join(f.root, "council.sqlite"));
+  try { await Effect.runPromise(Effect.scoped(Effect.gen(function* (): Effect.fn.Return<void, unknown, Scope.Scope> {
+    const host = yield* f.host;
+    const root = yield* host.session.create({ agent: ownerAgent, model: roleModel("ash-nazg"), location: Location.Ref.make({ directory: AbsolutePath.make(f.directory) }) });
+    yield* host.session.prompt({ sessionID: root.id, text: "Run this isolated read-only cancellation recovery check." });
+    yield* host.session.wait({ sessionID: root.id }).pipe(Effect.timeout("5 seconds"));
+    const gm = Session.ID.make(store.list()[0]!.actors.gm!.sessionID!);
+    yield* host.session.wait({ sessionID: gm }).pipe(Effect.timeout("5 seconds"));
+    yield* host.session.wait({ sessionID: root.id }).pipe(Effect.timeout("5 seconds"));
+    yield* host.session.command({ sessionID: root.id, name: "rings-stop", text: "" });
+    const stopped = store.list()[0]!;
+    assert.equal(stopped.state, "stopped");
+    const actors = structuredClone(stopped.actors), count = requests;
+    // This is an actual native coordinator crossing the Stop boundary. It is
+    // not human input and must be interrupted before any model request.
+    yield* host.session.synthetic({ sessionID: root.id, text: "Stale non-human queued wake after Stop; never authorize status or work.", delivery: "queue", resume: true });
+    yield* host.session.wait({ sessionID: root.id }).pipe(Effect.timeout("5 seconds"));
+    const native = yield* host.session.get({ sessionID: root.id });
+    assert.ok(busy(native, DateTime.toEpochMillis), "exercise the real stale native busy projection after coordinator join");
+    yield* Effect.gen(function* () { while (store.list()[0]!.cancellations[root.id] !== "confirmed") yield* Effect.sleep("20 millis"); }).pipe(Effect.timeout("5 seconds"));
+    const recovered = store.list()[0]!;
+    assert.equal(recovered.state, "stopped");
+    assert.deepEqual(recovered.actors, actors);
+    assert.deepEqual(recovered.background, {});
+    assert.equal(recovered.humanExecution, false);
+    assert.equal(requests, count); assert.equal(stoppedRequests, 0);
+    assert.ok(busy(yield* host.session.get({ sessionID: root.id }), DateTime.toEpochMillis), "do not forge or repair native timestamps");
+    yield* Effect.sleep("1100 millis");
+    assert.equal(requests, count, "recovery must never wake a model or clear Stop");
+    console.log(JSON.stringify({ contract: "stopped-root-native-idle-join", root: root.id, state: recovered.state, cancellation: recovered.cancellations[root.id], nativeBusyProjectionPreserved: true, stoppedRequests }));
+  }))); } finally { store.close(); await preserveRecovery(f.root, "stopped-root-native-idle-join"); }
+});
+
 test("reload preserves identities, delivers an uncertain message once, and does not replay native starts", { timeout: 30000 }, async () => {
   let requests = 0; let started = false; let store!: Store; let rootID!: Session.ID;
   const f = await fixture(async body => {
