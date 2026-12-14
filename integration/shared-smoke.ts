@@ -1,6 +1,6 @@
 import { createServer } from "node:http";
 import { createServer as createTcpServer } from "node:net";
-import { mkdir, mkdtemp, realpath, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, realpath, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
@@ -10,9 +10,12 @@ import assert from "node:assert/strict";
 import { isSupportedOpenCodeVersion, nativeValidation } from "../src/plugin.js";
 import { Engine } from "../src/engine.js";
 import { Store } from "../src/store.js";
+import { findDoctorVersion } from "./doctor-notice.js";
 
 const execute = promisify(execFile);
 const pluginPackage = resolve(process.env.RINGS_TEST_PACKAGE || ".");
+const packageRelease: unknown = JSON.parse(await readFile(join(pluginPackage, "package.json"), "utf8")).version;
+assert.equal(typeof packageRelease, "string", "Installed package version must be explicit");
 
 let modelRequests = 0;
 const observedRequests: Array<{ method: string | undefined; url: string | undefined }> = [];
@@ -215,18 +218,6 @@ async function api(method: string, path: string, data?: unknown): Promise<any> {
 
 let detectedVersion: string | undefined;
 let passed = false;
-function findDoctor(value: unknown): boolean {
-  if (typeof value === "string") {
-    if (!value.includes("## Rings Doctor:") || !value.includes("Release: 1.0.0") || !value.includes("Schema: 1 (current only)")) return false;
-    const match = /OpenCode: ([^\s]+)/.exec(value);
-    if (!match || !isSupportedOpenCodeVersion(match[1]!)) return false;
-    detectedVersion = match[1];
-    return true;
-  }
-  if (Array.isArray(value)) return value.some(findDoctor);
-  if (value && typeof value === "object") return Object.values(value).some(findDoctor);
-  return false;
-}
 
 try {
   const servicePort = await reserveFreePort();
@@ -293,7 +284,9 @@ try {
   );
 
   const inbox = await api("get", `/api/session/${session.id}/inbox`);
-  assert.ok(findDoctor(inbox), "Doctor notice not found in native inbox");
+  detectedVersion = findDoctorVersion(inbox, packageRelease as string);
+  await writeFile(join(root, "doctor-inbox.json"), JSON.stringify(inbox, null, 2));
+  assert.ok(detectedVersion, `Doctor notice for installed release ${packageRelease} not found in native inbox: ${JSON.stringify(inbox).slice(0, 5000)}`);
   const doctorText = JSON.stringify(inbox);
   const expectedValidation = nativeValidation(info.version);
   assert.ok(doctorText.includes(expectedValidation.note), `Expected doctor notice to include: ${expectedValidation.note}`);
