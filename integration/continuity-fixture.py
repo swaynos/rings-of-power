@@ -113,9 +113,28 @@ def permissions(project):
         for resource in (name,str(project/name)):rules.append({"action":"edit","resource":resource,"effect":"allow"})
     return rules
 
+
+def expand_tool_calls(calls):
+    """Audit actual native nested metadata too, even when JS catches a denial."""
+    for call in calls:
+        yield call
+        state = call.get("state", {})
+        metadata = state.get("metadata", {})
+        for nested in metadata.get("toolCalls", []):
+            if not isinstance(nested, dict):
+                continue
+            name = nested.get("tool")
+            if isinstance(name, str) and name.startswith("rings."):
+                name = "rings_" + name[len("rings."):]
+            yield from expand_tool_calls([{
+                "name": name,
+                "state": {"input": nested.get("input", {}), "status": nested.get("status"),
+                          "metadata": nested.get("metadata", {})},
+            }])
+
 def audit(project,calls):
     project=Path(project).resolve();violations=[]
-    for c in calls:
+    for c in expand_tool_calls(calls):
         name=c.get("name");args=c.get("state",{}).get("input",{})
         if not isinstance(args,dict):continue
         reason=None

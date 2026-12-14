@@ -20,10 +20,29 @@ def trial_permissions(project, case):
             rules.append({"action": "edit", "resource": resource, "effect": "allow"})
     return rules
 
+
+def expand_tool_calls(calls):
+    """Audit actual native nested metadata too, even when JS catches a denial."""
+    for call in calls:
+        yield call
+        state = call.get("state", {})
+        metadata = state.get("metadata", {})
+        for nested in metadata.get("toolCalls", []):
+            if not isinstance(nested, dict):
+                continue
+            name = nested.get("tool")
+            if isinstance(name, str) and name.startswith("rings."):
+                name = "rings_" + name[len("rings."):]
+            yield from expand_tool_calls([{
+                "name": name,
+                "state": {"input": nested.get("input", {}), "status": nested.get("status"),
+                          "metadata": nested.get("metadata", {})},
+            }])
+
 def audit_tool_calls(project, calls):
     project = Path(project).resolve()
     violations = []
-    for call in calls:
+    for call in expand_tool_calls(calls):
         name = call.get("name")
         args = call.get("state", {}).get("input", {})
         if not isinstance(args, dict):
@@ -45,6 +64,8 @@ def audit_tool_calls(project, calls):
                     reason = "Attempted read outside the named fixture sources, even if denied"
         if name in ("question", "rings_decision_ask"):
             reason = "Human question is prohibited in this trial"
+        if name not in ("read", "shell", "execute", "subagent", "write", "edit", "patch") and not (isinstance(name, str) and name.startswith("rings_")):
+            reason = reason or "Tool is outside the preregistered fixture surface, including denied nested attempts"
         if reason:
             violations.append({"name": name, "input": args, "reason": reason})
     return violations

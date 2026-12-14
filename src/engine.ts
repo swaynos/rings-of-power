@@ -585,12 +585,12 @@ export class Engine {
       // trusted terminal classification atomically, not in a later repair write.
       const r = w.reviews[reference];
       if (r && r.revision === revision(w) && !["answered", "stale"].includes(r.state) && !r.missingReason?.startsWith("native-execution-failed:")) {
-        r.notifiedAt = this.now(); r.due = this.now() + this.reviewWindow; r.state = "pending"; delete r.missingReason;
+        const notifiedAt = this.now(); r.notifiedAt = notifiedAt; r.due = notifiedAt + this.reviewWindow; r.state = "pending"; delete r.missingReason;
       }
       const proposal = /^proposal:(concern-[^:]+):([1-9][0-9]*)$/.exec(reference);
       const c = proposal ? w.concerns[proposal[1]!] : undefined;
       if (c && reference === `proposal:${c.id}:${c.dispositionVersion}` && c.disposition !== "unresolved" && !c.acknowledged && c.notifiedAt === undefined && !c.missingReason?.startsWith("native-execution-failed:")) {
-        c.notifiedAt = this.now(); c.responseDue = this.now() + this.reviewWindow; delete c.notificationDue; delete c.missingReason;
+        const notifiedAt = this.now(); c.notifiedAt = notifiedAt; c.responseDue = notifiedAt + this.reviewWindow; delete c.notificationDue; delete c.missingReason;
       }
       return w;
     });

@@ -29,6 +29,8 @@ test("private blind-reader isolation removes answer-bearing shared recovery cont
     if (body.model !== "rings-worker") return response(calls);
     workerCalls++;
     const request = JSON.stringify(body);
+    assert.match(request, /Source-isolated component reporting:/, "The real native request must offer a bounded reporting route without shared candidate discovery");
+    assert.match(request, /fresh component evidence WITHOUT goal claims/);
     assert.ok(!request.includes(poison), "Actual native requests, including after result, must exclude hidden expected answers");
     receiptVisible ||= request.includes("Private blinded-reader process receipt") && request.includes("trial-isolation-");
     if (workerCalls === 1) return response(calls, { name: "rings_status", arguments: {} });
