@@ -138,12 +138,13 @@ test("present, empty or dangling WAL/SHM/journal paths block the main-image fall
 test("committed unsupported contract in pending WAL is not hidden by a main-file snapshot", () => {
   const path = fixture();
   const writer = new DatabaseSync(path);
+  writer.function("rings_writer_epoch", () => 2); // This fixture deliberately injects corruption using a current writer.
   try {
     writer.exec("PRAGMA wal_autocheckpoint=0; UPDATE contract SET version=99;");
     const copy = join(root, "stale main #?.sqlite");
     copyFileSync(path, copy);
     const stale = new DatabaseSync(pathToFileURL(copy).href + "?immutable=1", { readOnly: true });
-    try { assert.equal(stale.prepare("SELECT version FROM contract").get()!.version, 1); } finally { stale.close(); }
+    try { assert.equal(stale.prepare("SELECT version FROM contract").get()!.version, 2); } finally { stale.close(); }
     assert.throws(() => preflightExistingStore(path), /Unsupported/);
     const before = readFileSync(path);
     const failing = readonlyFailure(path);

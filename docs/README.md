@@ -15,3 +15,5 @@ Read the repository [README](../README.md) first. These guides describe the cand
 - [Writing guide](writing-guide.md): precise terms for claims, observations, and unverified behavior.
 
 Only OpenCode 2.4.5 is tested. Consult the current validation record before installation, upgrades, or recovery. Do not interpret a documented command or proposed immutable installation option as final-candidate validation or approval to change live configuration.
+
+- [Goal-preserving recovery](goal-recovery.md): requirement-bound acceptance, bounded recovery, waiting and history-preserving continuation.

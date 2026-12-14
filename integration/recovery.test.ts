@@ -91,7 +91,7 @@ test("post-closure cancellation recovers native context interruption with stale 
     if (body.model === "rings-game-master" && w) {
       if (!Object.values(w.reviews).some(r => r.milestone === "plan")) return response(index, { name: "rings_plan", arguments: { milestone: "plan", artifact: "closure-plan", question: "Review this read-only lifecycle check" } });
       if (Object.values(w.reviews).some(r => r.milestone === "plan" && r.state !== "answered")) return response(index);
-      if (!Object.keys(w.evidence).length) return response(index, { name: "rings_evidence", arguments: { artifact: "closure fixture", identity: "closure-v1", method: "Scripted native lifecycle check", result: "pass", behavior: "Bounded fixture completed", limits: "No paid model or artifact-quality claim" } });
+      if (!Object.keys(w.evidence).length) return response(index, { name: "rings_evidence", arguments: { claims: [{ requirement: "objective", version: 1, candidate: "closure-v1", purpose: "behavior" }], artifact: "closure fixture", identity: "closure-v1", method: "Scripted native lifecycle check", result: "pass", behavior: "Bounded fixture completed", limits: "No paid model or artifact-quality claim" } });
       if (!Object.values(w.reviews).some(r => r.milestone === "acceptance")) return response(index, { name: "rings_plan", arguments: { milestone: "acceptance", artifact: "closure-v1", question: "Review integrated current fixture evidence" } });
       if (!accepting && Object.values(w.reviews).every(r => r.state === "answered")) {
         accepting = true;

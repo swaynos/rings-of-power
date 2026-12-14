@@ -1,3 +1,4 @@
+import { newGoal, goal, goalSummary, assertRepairAdmission, addRequirement, candidate, validateClaims, assertGoalAcceptance, recoveryBegin, recoveryFinish, waitFor, wake, requirementReady, requirementState, requirement, type Requirement, type Recovery, type GoalWait } from "./goals.js";
 import { posix } from "node:path";
 import { isDeepStrictEqual } from "node:util";
 import { createHash } from "node:crypto";
@@ -11,12 +12,13 @@ const required = (text: string, field: string) => { if (!text?.trim()) throw new
 export class Engine {
   constructor(readonly store: Store, readonly now = Date.now, readonly reviewWindow = 120000) {}
   start(root: string, directory: string, objective: Omit<Objective, "revision">, operation: string): Workflow {
+    if (this.store.writerEpoch() !== 2) throw new Error("Store writer upgrade required before starting a goal. Stop existing councils and use explicit /rings-upgrade; never start through an older writer epoch.");
     const id = `workflow-${stable(root)}`;
     return this.store.change(id, operation, old => {
       if (old) throw new Error("This session already has a workflow. Use its current tools or start a fresh session.");
       required(objective.text, "Objective"); required(objective.source, "Source"); required(objective.acceptance, "Acceptance");
-      const w: Workflow = { schema: SCHEMA, id, root, directory, state: "active", generation: 0, sequence: 0, objectives: [{ ...objective, revision: 1 }], actors: { ash: { id: "ash", role: "ash-nazg", sessionID: root, parent: "" }, gm: { id: "gm", role: "game-master", parent: "ash" } }, coordination: { version: 1, decisions: {} }, assignments: {}, reviews: {}, concerns: {}, evidence: {}, messages: {}, dispatches: {}, cancellations: {}, humanInputs: {}, humanExecution: false, background: {} };
-      this.dispatch(w, "gm", "ash", "Coordinate this objective. First call rings.plan. The engine will invite all Three.\n" + JSON.stringify(objective), operation);
+      const w: Workflow = { schema: SCHEMA, id, root, directory, state: "active", generation: 0, sequence: 0, objectives: [{ ...objective, revision: 1 }], actors: { ash: { id: "ash", role: "ash-nazg", sessionID: root, parent: "" }, gm: { id: "gm", role: "game-master", parent: "ash" } }, coordination: { version: 1, decisions: {} }, goal: newGoal(objective), assignments: {}, reviews: {}, concerns: {}, evidence: {}, messages: {}, dispatches: {}, cancellations: {}, humanInputs: {}, humanExecution: false, background: {} };
+      this.dispatch(w, "gm", "ash", "Coordinate this objective. First call rings.plan. The engine will invite all Three. Preserve and decompose the original goal with goal_requirement; root objective is mandatory. Declare candidate with goal_candidate. Passing report accuracy is not product behavior.\n" + JSON.stringify(objective), operation);
       return w;
     });
   }
@@ -62,7 +64,7 @@ export class Engine {
         if (w.reviews[rid]) continue;
         w.actors[perspective] ??= { id: perspective, role: perspective, parent: "gm" };
         w.reviews[rid] = { decisions: refs, id: rid, milestone, artifact, revision: revision(w), perspective, question: text, state: "pending", due: this.now() + this.reviewWindow };
-        const prompt = `Review opportunity ${rid}. Milestone: ${milestone}. Artifact: ${artifact}.\n${text}\nUse rings.review_result with this review ID. Inspect relevant source evidence. No concern is an allowed answer.`;
+        const prompt = `Review opportunity ${rid}. Milestone: ${milestone}. Artifact: ${artifact}.\n${text}\nOriginal human goal and current acceptance contract: ${JSON.stringify({ objective: w.objectives.at(-1), goal: goalSummary(w) })}. Review goal fulfillment as well as artifact accuracy. An intermediate report endorsement is not delivery acceptance.\nUse rings.review_result with this review ID. Inspect relevant source evidence. No concern is an allowed answer.`;
         if (w.actors[perspective]!.sessionID) this.send(w, "gm", perspective, "review", prompt, rid, rid);
         else this.dispatch(w, perspective, "gm", prompt, rid, rid);
       }
@@ -75,12 +77,16 @@ export class Engine {
       this.send(w, a.id, to, "discussion", text, op);
     });
   }
-  assign(id: string, session: string, op: string, input: { role: "owner" | "worker" | "wizard"; objective: string; boundaries: string; acceptance: string; dependencies: string[]; writes: string[]; dispute?: string; decisions?: DecisionRef[] }): Workflow {
+  assign(id: string, session: string, op: string, input: { role: "owner" | "worker" | "wizard"; objective: string; boundaries: string; acceptance: string; dependencies: string[]; writes: string[]; requirements?: string[]; dispute?: string; decisions?: DecisionRef[] }): Workflow {
     return this.edit(id, session, op, ["game-master", "owner"], (w, a) => {
       this.commitment(w, a);
       if (a.role === "owner" && w.assignments[a.assignment!]?.state === "reported") throw new Error("A reported owner cannot create new work until its assignment is reworked; clarification messages remain available");
       if (a.role === "owner" && input.role !== "worker") throw new Error("Owners can assign only workers");
       this.planOpportunities(w);
+      const reqs = [...new Set(input.requirements?.length ? input.requirements : ["objective"])];
+      if (input.writes.length) assertRepairAdmission(w, reqs);
+      if (!requirementReady(w, reqs)) throw new Error("Assignment depends on a waiting or exhausted goal requirement; continue independent work with explicit requirement references");
+      for (const id of reqs) if (w.goal) requirement(w, id);
       required(input.objective, "Objective"); required(input.boundaries, "Boundaries"); required(input.acceptance, "Acceptance");
       for (const dep of input.dependencies) if (!w.assignments[dep]) throw new Error(`Unknown dependency ${dep}`);
       if (input.dependencies.some(dep => !obligationSatisfied(w, w.assignments[dep]!) || w.assignments[dep]!.revision !== revision(w))) throw new Error("An assignment dependency is not currently accepted");
@@ -101,7 +107,7 @@ export class Engine {
       }
       const aid = `assignment-${stable(op)}`; const actorID = `${input.role}-${stable(op)}`;
       w.actors[actorID] = { id: actorID, role: input.role, parent: a.id, assignment: aid };
-      const assignment: Assignment = { id: aid, actor: actorID, owner: a.id, revision: revision(w), ...input, decisions: refs, scopeVersion: 1, disputeVersion: input.dispute ? w.concerns[input.dispute]!.dispositionVersion : undefined, writes: normalized, state: "pending", evidence: [], changedAtSequence: w.sequence + 1 };
+      const assignment: Assignment = { id: aid, actor: actorID, owner: a.id, revision: revision(w), ...input, requirements: reqs, decisions: refs, scopeVersion: 1, disputeVersion: input.dispute ? w.concerns[input.dispute]!.dispositionVersion : undefined, writes: normalized, state: "pending", evidence: [], changedAtSequence: w.sequence + 1 };
       this.availableWrites(w, assignment);
       w.assignments[aid] = assignment;
       this.invalidateAcceptance(w, "new-assignment");
@@ -112,9 +118,10 @@ export class Engine {
     const current = this.store.get(id);
     if (!current || current.root !== session || current.state !== "stopped") throw new Error("Upgrade belongs to original Ash in a stopped workflow");
     if (!isDeepStrictEqual(this.store.replay(id), current)) throw new Error("History replay does not match projection");
-    if (current.coordination) return current;
+    if (current.coordination && current.goal) return current;
     return this.edit(id, session, op, ["ash-nazg"], w => {
       if (!w.coordination) w.coordination = { version: 1, decisions: {}, upgradedAtSequence: w.sequence + 1 };
+      w.goal ??= newGoal(w.objectives.at(-1)!, w.sequence + 1, revision(w));
     }, false);
   }
   decisionOpen(id: string, session: string, op: string, input: DecisionInput): Workflow {
@@ -183,6 +190,65 @@ export class Engine {
       this.invalidateAcceptance(w, "supersession");
     });
   }
+  goalRequirement(id: string, session: string, op: string, input: Omit<Requirement, "id" | "version" | "source" | "created"> & { key: string }): Workflow {
+    return this.edit(id, session, op, ["game-master"], w => { this.noPendingHuman(w); addRequirement(w, input); this.invalidateAcceptance(w, "requirement-added"); });
+  }
+  goalCandidate(id: string, session: string, op: string, identity: string, rationale: string): Workflow {
+    return this.edit(id, session, op, ["game-master"], w => { this.noPendingHuman(w); candidate(w, identity, rationale); this.invalidateAcceptance(w, "candidate-changed"); });
+  }
+  goalRecovery(id: string, session: string, op: string, input: { action: "begin" | "finish"; episode?: string; requirement?: string; classification?: Recovery["classification"]; hypothesis?: string; change?: string; expected?: string; evidence?: string[]; progress?: boolean; rationale?: string }): Workflow {
+    return this.edit(id, session, op, ["game-master"], w => {
+      this.noPendingHuman(w);
+      if (input.action === "begin") recoveryBegin(w, `recovery-${stable(op)}`, { requirement: input.requirement!, classification: input.classification!, hypothesis: input.hypothesis!, change: input.change!, expected: input.expected! });
+      else recoveryFinish(w, input.episode!, input.evidence ?? [], input.progress ?? false, input.rationale!);
+    });
+  }
+  goalWait(id: string, session: string, op: string, input: { action: "wait" | "wake"; requirement: string; kind?: GoalWait["kind"]; owner?: string; condition?: string; decision?: DecisionRef; reason: string; evidence?: string[] }): Workflow {
+    return this.edit(id, session, op, ["game-master"], w => {
+      this.noPendingHuman(w);
+      if (input.action === "wait") waitFor(w, input.requirement, { kind: input.kind!, owner: input.owner!, condition: input.condition!, reason: input.reason, decision: input.decision });
+      else wake(w, input.requirement, input.evidence ?? [], input.reason);
+      this.send(w, "engine", "ash", "goal-dependency", `${input.action} for goal requirement ${input.requirement}: ${input.reason}. Goal remains unfinished unless every required outcome is actually satisfied.`, op);
+    });
+  }
+  recoverClosed(id: string, session: string, op: string, reason: string): Workflow {
+    return this.edit(id, session, op, ["ash-nazg"], w => {
+      if (w.state !== "closed" || w.root !== session) throw new Error("Recovery belongs to original human in a closed council");
+      required(reason, "Human recovery reason");
+      if (Object.keys(w.background).length || Object.values(w.cancellations).some(s => s !== "confirmed") || Object.values(w.dispatches).some(d => ["pending", "starting", "uncertain"].includes(d.state)) || Object.values(w.messages).some(m => m.state === "sending")) throw new Error("Closed council still has unconfirmed native effects; reconcile before recovery");
+      const old = w.objectives.at(-1)!;
+      const closure = { artifact: w.acceptedArtifact ?? "unknown", sequence: w.sequence, revision: revision(w), reason };
+      w.objectives.push({ ...old, revision: old.revision + 1 });
+      const next = newGoal(w.objectives.at(-1)!, w.sequence + 1, revision(w));
+      if (w.goal) for (const r of Object.values(w.goal.requirements)) if (r.id !== "objective") next.requirements[r.id] = { ...r, version: r.version + 1 };
+      next.closures = [...w.goal?.closures ?? [], closure]; next.policy = w.goal?.policy ?? next.policy; next.recoveries = w.goal?.recoveries ?? {};
+      w.goal = next; delete w.acceptedArtifact;
+      for (const t of Object.values(w.assignments)) { t.state = "stale"; t.changedAtSequence = w.sequence + 1; }
+      for (const r of Object.values(w.reviews)) r.state = "stale";
+      for (const m of Object.values(w.messages)) if (m.state === "pending") { m.state = "cancelled"; m.error = "human-recovery-continuation"; }
+      w.state = "stopped"; w.generation++; w.humanExecution = false;
+    }, false);
+  }
+  goalPolicy(id: string, session: string, op: string, policy: { perRequirement: number; total: number; nonprogress: number }, reason: string): Workflow {
+    return this.edit(id, session, op, ["ash-nazg"], w => { if (w.state !== "stopped") throw new Error("Recovery policy changes require original human Stop"); required(reason, "Policy reason"); goal(w).policy = { ...policy }; goal(w).outcome = "open"; }, false);
+  }
+  goalAmend(id: string, session: string, op: string, requirementID: string, update: { text: string; criterion: string; required: boolean }, source: string): Workflow {
+    return this.edit(id, session, op, ["ash-nazg"], w => {
+      if (w.state !== "stopped") throw new Error("Goal amendment requires original human Stop");
+      requirement(w, requirementID); required(update.text, "Human requirement"); required(update.criterion, "Human criterion"); required(source, "Exact human command");
+      if (requirementID === "objective" && !update.required) throw new Error("Original objective cannot be made optional; explicitly correct or abandon the goal instead");
+      this.applyCorrection(w, op, source, `Explicit human amendment of requirement ${requirementID}: ${source}. Retain the original goal and every compatible requirement.`, "all");
+      const r = requirement(w, requirementID); r.text = update.text; r.criterion = update.criterion; r.required = update.required; r.source = source; delete goal(w).waits[r.id]; this.invalidateAcceptance(w, "human-goal-amendment");
+    }, false);
+  }
+  goalReconcileWait(id: string, session: string, op: string, requirementID: string, reason: string): Workflow {
+    return this.edit(id, session, op, ["ash-nazg"], w => {
+      if (w.state !== "stopped" || goal(w).waits[requirementID]?.kind !== "unknown") throw new Error("Unknown wait reconciliation requires original human in a stopped council");
+      required(reason, "Native reconciliation evidence/reason");
+      if (Object.keys(w.background).length || Object.values(w.cancellations).some(x => x !== "confirmed") || Object.values(w.dispatches).some(d => ["starting", "uncertain"].includes(d.state)) || Object.values(w.messages).some(m => m.state === "sending")) throw new Error("Native effects remain unconfirmed");
+      delete goal(w).waits[requirementID]; goal(w).outcome = "open";
+    }, false);
+  }
   private assignmentPrompt(w: Workflow, assignment: Assignment): string {
     const dispute = assignment.dispute ? w.concerns[assignment.dispute] : undefined;
     return `Assignment ${assignment.id}.\n${JSON.stringify(assignment)}\n${dispute ? `Disputed question and direct response: ${JSON.stringify(dispute)}\nInvestigate independently. State what evidence would change the recommendation.` : ""}\nReport with rings.result. Do not claim completion from prose alone.`;
@@ -192,7 +258,16 @@ export class Engine {
       if (w.state === "closed") throw new Error("Closed acceptance evidence is immutable");
       for (const field of ["artifact", "identity", "method", "behavior"] as const) required(input[field], field);
       if (Object.values(w.actors).some(actor => input.identity === actor.id || input.identity === actor.sessionID)) throw new Error("Evidence identity must identify the artifact revision, not its reporter. Use the exact revision key from the acceptance review or a content hash.");
-      const eid = `evidence-${stable(op)}`; w.evidence[eid] = { artifact: input.artifact, identity: input.identity, method: input.method, result: input.result, behavior: input.behavior, limits: input.limits, id: eid, revision: a.assignment ? w.assignments[a.assignment]!.revision : revision(w), reporter: a.id, decisions: a.assignment ? w.assignments[a.assignment]?.decisions : decisionRefs(w).filter(r => decisionVersion(w, r.decision).status === "resolved"), sequence: w.sequence + 1 };
+      const unmet = input.result === "pass" ? [] : (input.claims ?? []).filter(c => {
+        const r = requirement(w, c.requirement);
+        if (!r.required || c.version !== r.version || c.purpose !== r.purpose) return false;
+        const prior = Object.values(w.evidence).some(e => e.revision === revision(w) && e.result !== "pass" && e.claims?.some(x => x.requirement === r.id && x.version === r.version && x.purpose === r.purpose));
+        return !prior || requirementState(w, r.id, c.candidate).state === "satisfied";
+      });
+      const eid = `evidence-${stable(op)}`; w.evidence[eid] = { artifact: input.artifact, identity: input.identity, method: input.method, result: input.result, behavior: input.behavior, limits: input.limits, id: eid, revision: a.assignment ? w.assignments[a.assignment]!.revision : revision(w), reporter: a.id, ...(input.claims ? { claims: structuredClone(input.claims) } : {}), decisions: a.assignment ? w.assignments[a.assignment]?.decisions : decisionRefs(w).filter(r => decisionVersion(w, r.decision).status === "resolved"), sequence: w.sequence + 1 };
+      validateClaims(w, w.evidence[eid]!);
+      if (unmet.length) this.invalidateAcceptance(w, "new-required-observation");
+      if (unmet.length) this.send(w, "engine", "gm", "required-outcome-unmet", `New unmet required claim ${eid}: ${JSON.stringify(unmet)}. Preserve the observation and original requirement. Diagnose once with goal_recovery or a precise goal_wait; repeated observations of this already-known failure do not require repeated diagnosis or notices. Product failure cannot satisfy delivery. For an assessment requirement, distinguish the subject's failing behavior (purpose=behavior) from the supported assessment (purpose=assessment). A mistaken assessment claim can be corrected by bounded measurement recovery plus supported assessment evidence resolving that claim; the raw product failure stays unchanged.`, eid);
     }, false);
   }
   result(id: string, session: string, op: string, assignmentID: string, report: string, evidenceIDs: string[]): Workflow {
@@ -207,6 +282,7 @@ export class Engine {
         if (w.state === "stopped" && task.state !== "accepted") { task.state = "stale"; task.changedAtSequence = w.sequence + 1; }
         return;
       }
+      (task.reports ??= []).push({ report, evidence: [...evidenceIDs], sequence: w.sequence + 1, scopeVersion: task.scopeVersion ?? 1 });
       task.report = report; task.evidence = evidenceIDs; task.state = "reported"; task.changedAtSequence = w.sequence + 1;
       if (w.state === "active") this.send(w, a.id, task.owner, "result", JSON.stringify(task), op, assignmentID);
     }, false);
@@ -237,6 +313,7 @@ export class Engine {
       required(text, "Rework request");
       if (t.supersededBy) throw new Error("Superseded assignment cannot be reworked");
       const nextWrites = changes?.writes ? this.normalizeWrites(changes.writes) : t.writes;
+      if (nextWrites.length) assertRepairAdmission(w, t.requirements);
       const refs = dependenciesFor(w, nextWrites, changes?.decisions ?? t.decisions); requireDecisions(w, refs);
       const parent = a.assignment ? w.assignments[a.assignment] : undefined;
       if (parent && nextWrites.some(p => !parent.writes.some(q => this.contains(q, p)))) throw new Error("Reworked scope must remain within the owner's declared boundaries");
@@ -307,6 +384,14 @@ export class Engine {
         constraints: previous.constraints,
         acceptance: `Satisfy the exact corrected human instruction below. Retain prior requirements and constraints only where consistent with this correction; superseded acceptance criteria are historical, not current obligations.\n${text}` });
       delete w.acceptedArtifact;
+      if (w.goal) {
+        const previousGoal = w.goal;
+        const currentObjective = w.objectives.at(-1)!;
+        currentObjective.references = [...currentObjective.references ?? [], { source: previousGoal.source, text: previousGoal.specification, sha256: previousGoal.sourceHash }];
+        const next = newGoal(currentObjective, w.sequence + 1, revision(w));
+        for (const r of Object.values(previousGoal.requirements)) if (r.id !== "objective") next.requirements[r.id] = { ...r, version: r.version + 1 };
+        next.policy = previousGoal.policy; next.recoveries = previousGoal.recoveries; next.closures = previousGoal.closures; w.goal = next;
+      }
       const current = Object.values(w.assignments).filter(a => a.revision === previous.revision && a.state !== "stale");
       const retained = new Set(current.filter(a => affected !== "all" && !affected.includes(a.id)).map(a => a.id));
       if (affected !== "all") for (const aid of affected) if (!w.assignments[aid]) throw new Error(`Unknown affected assignment ${aid}`);
@@ -430,7 +515,7 @@ export class Engine {
       const t: Assignment | undefined = w.assignments[current.assignment];
       if (t?.supersededBy) return false;
       const states = reporting && current.id === actor.id ? ["running", "blocked"] : ["pending", "running", "reported"];
-      if (!t || t.actor !== current.id || t.revision !== revision(w) || !states.includes(t.state)) return false;
+      if (!t || !requirementReady(w, t.requirements) || t.actor !== current.id || t.revision !== revision(w) || !states.includes(t.state)) return false;
       current = w.actors[t.owner];
     }
     return current?.id === "gm" || current?.id === "ash" || (current !== undefined && perspectives.some(p => p === current!.role));
@@ -634,6 +719,9 @@ export class Engine {
       if (Object.values(w.messages).some(m => m.state === "pending" && w.actors[m.to]?.sessionID && w.cancellations[w.actors[m.to]!.sessionID!] !== undefined)) throw new Error("Pending outbound delivery targets a cancellation obligation; reconcile before acceptance");
       const cancelledAtClose = Object.values(w.messages).filter(m => m.state === "pending" && m.kind !== "acceptance");
       for (const m of cancelledAtClose) { m.state = "cancelled"; m.error = "cancelled-at-close"; }
+      assertGoalAcceptance(w, artifact, evidenceIDs);
+      w.goal!.outcome = "succeeded";
+      w.goal!.candidate ??= artifact;
       w.acceptedArtifact = artifact;
       this.send(w, "gm", "ash", "acceptance", JSON.stringify({ summary, artifact, evidence: evidenceIDs, cancelledAtClose: cancelledAtClose.map(m => ({ id: m.id, from: m.from, to: m.to, kind: m.kind, reason: m.error })), missingReviews: Object.values(w.reviews).filter(r => r.revision === revision(w) && r.state === "missing"), unavailableReviews: Object.values(w.reviews).filter(r => r.revision === revision(w) && r.state === "unavailable"), tradeoffs: Object.values(w.concerns).filter(c => c.disposition === "tradeoff"), unacknowledged: Object.values(w.concerns).filter(c => !c.acknowledged) }), op);
       w.state = "closed";

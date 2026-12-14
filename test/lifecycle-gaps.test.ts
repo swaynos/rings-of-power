@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { Engine } from "../src/engine.js";
+import { Engine } from "./procedural-engine.js";
 import { Store } from "../src/store.js";
 
 function setup(plan = true) {

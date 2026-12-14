@@ -86,7 +86,7 @@ test("native correction revokes a reported old worker, retains its cancelled not
       }
       const integrated = Object.values(w.evidence).find(e => e.reporter === "gm" && e.revision === 2 && e.identity === identity);
       if (!integrated) return response(index, { name: "rings_evidence", arguments: {
-        artifact: "alpha.json", identity, method: "Fresh successful native read AFTER component acceptance; independently calculate 4 + 7 + 9",
+        claims: [{ requirement: "objective", version: 2, candidate: identity, purpose: "behavior" }], artifact: "alpha.json", identity, method: "Fresh successful native read AFTER component acceptance; independently calculate 4 + 7 + 9",
         result: "pass", behavior: "Observed values [4,7,9], expectedSum 20; independent sum 20 matches. No beta/combined verification.",
         limits: "Scripted local provider fixture; only the observed alpha content",
       } });

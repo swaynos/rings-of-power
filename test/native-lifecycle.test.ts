@@ -9,7 +9,7 @@ import { TestClock } from "effect/testing";
 import { Tool } from "@opencode/plugin/effect";
 import * as NativeToolRuntime from "@opencode/core/tool/runtime";
 import { Store } from "../src/store.js";
-import { Engine } from "../src/engine.js";
+import { Engine } from "./procedural-engine.js";
 import { reduceHumanNative, stopBoundaryText } from "../src/human-status.js";
 import { buildPlugin } from "../src/plugin.js";
 import { Admissions, actorMode, admissionKey, confirmedAdmission, currentDispatch, definiteNativeRefusal, intersectNativePolicies, nativeEnvelopeText, nativeOutcome, recoverIteration } from "../src/native-lifecycle.js";

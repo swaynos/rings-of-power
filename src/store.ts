@@ -4,7 +4,7 @@ import { dirname, join } from "node:path";
 import { tmpdir } from "node:os";
 import { pathToFileURL } from "node:url";
 import { createHash } from "node:crypto";
-import { assertCurrent, invariant, SCHEMA, type Workflow } from "./schema.js";
+import { assertCurrent, invariant, SCHEMA, STORE_SCHEMA, type Workflow } from "./schema.js";
 import { StorageBudget, StorageBlockedError, type StoragePolicy } from "./storage-budget.js";
 import { decodeEvent, encodeEvent } from "./event-record.js";
 export { StorageBudget, StorageBlockedError } from "./storage-budget.js";
@@ -12,7 +12,7 @@ export { StorageBudget, StorageBlockedError } from "./storage-budget.js";
 function validateStoreContract(probe: DatabaseSync) {
   if (!probe.prepare("SELECT name FROM sqlite_master WHERE type='table' AND name='contract'").get()) throw new Error("statePath refers to a database that is not a Rings store");
   const rows = probe.prepare("SELECT version FROM contract LIMIT 2").all() as Array<{ version: number }>;
-  if (rows.length !== 1 || rows[0]!.version !== SCHEMA) throw new Error(`Unsupported Rings store schema; expected ${SCHEMA}. No migration is supported.`);
+  if (rows.length !== 1 || ![SCHEMA, STORE_SCHEMA].includes(rows[0]!.version as 1 | 2)) throw new Error(`Unsupported Rings store schema; expected ${SCHEMA}. No migration is supported.`);
   const count = (probe.prepare("SELECT count(*) AS n FROM workflows").get() as { n: number }).n;
   const indexed = !!probe.prepare("SELECT name FROM sqlite_master WHERE type='table' AND name='session_index'").get();
   if (count && !indexed) throw new Error("Unsupported Rings store layout: session index required. Preserve history and start fresh; no migration is supported.");
@@ -167,13 +167,14 @@ export class Store {
     }
     recheck?.();
     this.db = new DatabaseSync(path);
+    this.db.function("rings_writer_epoch", () => STORE_SCHEMA);
     try {
     if (recheck) validateStoreContract(this.db);
     this.db.exec("PRAGMA busy_timeout=5000; PRAGMA cache_spill=OFF; PRAGMA synchronous=FULL;");
     const hasContract = this.db.prepare("SELECT name FROM sqlite_master WHERE type=? AND name=?").get("table", "contract");
     if (hasContract) {
       const rows = this.db.prepare("SELECT version FROM contract LIMIT 2").all() as Array<{ version: number }>;
-      if (rows.length !== 1 || rows[0]!.version !== SCHEMA) { this.db.close(); throw new Error(`Unsupported Rings store schema; expected ${SCHEMA}. No migration is supported.`); }
+      if (rows.length !== 1 || ![SCHEMA, STORE_SCHEMA].includes(rows[0]!.version as 1 | 2)) { this.db.close(); throw new Error(`Unsupported Rings store schema; expected ${SCHEMA}. No migration is supported.`); }
       validateStoreContract(this.db);
       // A resource-blocked existing store remains readable. Do not perform
       // startup DDL, journal conversion, or maintenance writes to open it.
@@ -185,11 +186,29 @@ export class Store {
     this.db.exec("PRAGMA journal_mode=WAL; PRAGMA synchronous=FULL; BEGIN IMMEDIATE;");
     try {
       this.db.exec("CREATE TABLE IF NOT EXISTS contract (version INTEGER NOT NULL); CREATE TABLE IF NOT EXISTS workflows (id TEXT PRIMARY KEY, body TEXT NOT NULL); CREATE TABLE IF NOT EXISTS events (workflow TEXT NOT NULL, seq INTEGER NOT NULL, operation TEXT NOT NULL, body TEXT NOT NULL, PRIMARY KEY(workflow,seq), UNIQUE(workflow,operation)); CREATE TABLE IF NOT EXISTS leases (workflow TEXT PRIMARY KEY, owner TEXT NOT NULL, until_ms INTEGER NOT NULL); CREATE TABLE IF NOT EXISTS session_index (sessionID TEXT PRIMARY KEY, workflow TEXT NOT NULL);");
-      if (!this.db.prepare("SELECT version FROM contract").get()) this.db.prepare("INSERT INTO contract VALUES (?)").run(SCHEMA);
+      if (!this.db.prepare("SELECT version FROM contract").get()) this.db.prepare("INSERT INTO contract VALUES (?)").run(STORE_SCHEMA);
+      this.installWriterFence();
       this.db.exec("COMMIT");
     } catch (error) { try { this.db.exec("ROLLBACK"); } catch { /* SQLite FULL can already roll back. */ } throw error; }
     });
     } catch (error) { try { this.db.close(); } catch { /* Already closed by contract rejection. */ } throw error; }
+  }
+  private installWriterFence(): void {
+    for (const table of ["contract", "workflows", "events", "leases", "session_index"]) for (const operation of ["INSERT", "UPDATE", "DELETE"]) {
+      this.db.exec(`CREATE TRIGGER IF NOT EXISTS rings_epoch_${table}_${operation.toLowerCase()} BEFORE ${operation} ON ${table} BEGIN SELECT CASE WHEN rings_writer_epoch() != ${STORE_SCHEMA} THEN RAISE(ABORT, 'Rings writer epoch mismatch; preserve history') END; END;`);
+    }
+  }
+  writerEpoch(): number { return (this.db.prepare("SELECT version FROM contract").get() as { version: number }).version; }
+  /** Explicit original-human command calls this only after native/store quiescence.
+   * Old connections lack the trigger function; old binaries also reject epoch 2 at open. */
+  upgradeWriterEpoch(): void {
+    this.mutate(() => {
+      this.db.exec("BEGIN IMMEDIATE");
+      try {
+        if (this.list().some(w => w.state === "active") || this.db.prepare("SELECT 1 FROM leases WHERE until_ms>? LIMIT 1").get(Date.now())) throw new Error("Stop every active council and reconcile store admissions before writer upgrade");
+        this.installWriterFence(); this.db.prepare("UPDATE contract SET version=?").run(STORE_SCHEMA); this.db.exec("COMMIT");
+      } catch (error) { this.db.exec("ROLLBACK"); throw error; }
+    });
   }
   resources() { return this.budget?.status(); }
   assertResources(): void {

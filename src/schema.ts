@@ -1,17 +1,20 @@
+import { assertGoal, type Goal, type GoalClaim } from "./goals.js";
 import { createHash } from "node:crypto";
 import { assertCoordination, type Coordination, type DecisionRef } from "./decisions.js";
 
 /** The only supported coordination contract. There are no legacy decoders. */
 export const SCHEMA = 1 as const;
-export const RELEASE = "1.0.0";
+export const RELEASE = "1.1.0";
+/** Store writer epoch is independent of immutable historical workflow schemas. */
+export const STORE_SCHEMA = 2 as const;
 export const perspectives = ["nenya", "vilya", "narya"] as const;
 export type Perspective = typeof perspectives[number];
 export type Role = "ash-nazg" | "game-master" | Perspective | "owner" | "worker" | "wizard";
 export type Actor = { id: string; role: Role; sessionID?: string; parent: string; assignment?: string };
-export type Objective = { revision: number; source: string; text: string; interpretation: string; constraints: string; acceptance: string };
+export type Objective = { kind?: "delivery" | "assessment"; references?: Array<{ source: string; text: string; sha256: string }>; revision: number; source: string; text: string; interpretation: string; constraints: string; acceptance: string };
 export type EvidenceApplicability = { source: string; correction: string; assignment: string; rationale: string };
-export type Evidence = { decisions?: DecisionRef[]; id: string; revision: number; artifact: string; identity: string; method: string; result: "pass" | "fail" | "unverified"; behavior: string; limits: string; reporter: string; sequence: number; retainedFrom?: string; applicability?: EvidenceApplicability };
-export type Assignment = { decisions?: DecisionRef[]; scopeVersion?: number; scopeHistory?: Array<{ version: number; writes: string[]; decisions: DecisionRef[]; sequence: number }>; supersededBy?: string; supersessionReason?: string; disputeVersion?: number; id: string; actor: string; owner: string; revision: number; objective: string; boundaries: string; acceptance: string; dependencies: string[]; writes: string[]; state: "pending" | "running" | "reported" | "accepted" | "stale" | "blocked"; evidence: string[]; report?: string; changedAtSequence?: number; reworkedAtSequence?: number; dispute?: string };
+export type Evidence = { claims?: GoalClaim[]; decisions?: DecisionRef[]; id: string; revision: number; artifact: string; identity: string; method: string; result: "pass" | "fail" | "unverified"; behavior: string; limits: string; reporter: string; sequence: number; retainedFrom?: string; applicability?: EvidenceApplicability };
+export type Assignment = { requirements?: string[]; reports?: Array<{ report: string; evidence: string[]; sequence: number; scopeVersion: number }>; decisions?: DecisionRef[]; scopeVersion?: number; scopeHistory?: Array<{ version: number; writes: string[]; decisions: DecisionRef[]; sequence: number }>; supersededBy?: string; supersessionReason?: string; disputeVersion?: number; id: string; actor: string; owner: string; revision: number; objective: string; boundaries: string; acceptance: string; dependencies: string[]; writes: string[]; state: "pending" | "running" | "reported" | "accepted" | "stale" | "blocked"; evidence: string[]; report?: string; changedAtSequence?: number; reworkedAtSequence?: number; dispute?: string };
 export type Review = { decisions?: DecisionRef[]; id: string; milestone: "plan" | "change" | "acceptance"; artifact: string; revision: number; perspective: Perspective; question: string; state: "pending" | "answered" | "missing" | "unavailable" | "stale"; due: number; notifiedAt?: number; missingReason?: string; response?: string; concern?: string };
 export type Concern = { kind?: "investigation" | "dispute"; decision?: DecisionRef; id: string; author: string; revision: number; artifact: string; property: string; claim: string; evidence: string[]; resolution: string; reopen: string; disposition: "unresolved" | "evidence" | "change" | "tradeoff" | "superseded"; dispositionVersion: number; rationale?: string; decisionMaker?: string; acknowledged: boolean; responseDue?: number; notificationDue?: number; notifiedAt?: number; missingReason?: string; responses: Array<{ actor: string; text: string; proposal?: number }> };
 export type Envelope = { id: string; from: string; to: string; kind: string; text: string; revision: number; generation: number; state: "pending" | "sending" | "delivered" | "cancelled"; nativeID: string; contentHash: string; reference?: string; error?: string };
@@ -29,7 +32,7 @@ export type RootStatusReceipts = {
   nonHumanIDs?: string[];
   problem?: string;
 };
-export type Workflow = { coordination?: Coordination; schema: typeof SCHEMA; id: string; root: string; directory: string; state: "active" | "stopped" | "closed"; generation: number; sequence: number; objectives: Objective[]; actors: Record<string, Actor>; assignments: Record<string, Assignment>; reviews: Record<string, Review>; concerns: Record<string, Concern>; evidence: Record<string, Evidence>; messages: Record<string, Envelope>; dispatches: Record<string, Dispatch>; cancellations: Record<string, string>; humanInputs: Record<string, { text: string; state: "pending" | "conversation" | "correction"; native?: NativeHumanReceipt }>; humanExecution: boolean; rootStatus?: RootStatusReceipts; background: Record<string, { sessionID: string; kind: string }>; acceptedArtifact?: string; lateReports?: Record<string, LateReport> };
+export type Workflow = { goal?: Goal; coordination?: Coordination; schema: typeof SCHEMA; id: string; root: string; directory: string; state: "active" | "stopped" | "closed"; generation: number; sequence: number; objectives: Objective[]; actors: Record<string, Actor>; assignments: Record<string, Assignment>; reviews: Record<string, Review>; concerns: Record<string, Concern>; evidence: Record<string, Evidence>; messages: Record<string, Envelope>; dispatches: Record<string, Dispatch>; cancellations: Record<string, string>; humanInputs: Record<string, { text: string; state: "pending" | "conversation" | "correction"; native?: NativeHumanReceipt }>; humanExecution: boolean; rootStatus?: RootStatusReceipts; background: Record<string, { sessionID: string; kind: string }>; acceptedArtifact?: string; lateReports?: Record<string, LateReport> };
 export function assertCurrent(value: unknown): asserts value is Workflow {
   const w = value as Workflow;
   if (!w || w.schema !== SCHEMA) throw new Error(`Unsupported Rings schema. Expected ${SCHEMA}. Preserve history and start a fresh workflow.`);
@@ -70,6 +73,7 @@ export function invariant(w: Workflow): void {
   assertCurrent(w);
   for (const m of Object.values(w.messages)) if (m.contentHash !== envelopeContentHash(m)) throw new Error("Envelope content changed under a stable native ID");
   assertCoordination(w);
+  assertGoal(w);
   const actors = Object.values(w.actors);
   if (actors.filter(a => a.role === "ash-nazg").length !== 1 || w.actors.ash?.sessionID !== w.root) throw new Error("One original Ash-nazg identity is required");
   for (const role of ["game-master", ...perspectives]) if (actors.filter(a => a.role === role).length > 1) throw new Error(`Duplicate persistent identity: ${role}`);

@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { Engine, stable } from "../src/engine.js";
+import { Engine, stable } from "./procedural-engine.js";
 import { Store } from "../src/store.js";
 import { envelopeContentHash, type Workflow } from "../src/schema.js";
 

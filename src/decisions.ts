@@ -1,3 +1,4 @@
+import { assertRepairAdmission, requirementReady } from "./goals.js";
 import { createHash } from "node:crypto";
 import { lstatSync, realpathSync } from "node:fs";
 import { dirname, isAbsolute, posix, relative, resolve } from "node:path";
@@ -48,7 +49,7 @@ export function dependenciesFor(w: Workflow, paths: readonly string[], explicit:
   return [...refs.values()];
 }
 export function assignmentReady(w: Workflow, t: Assignment): boolean {
-  if (t.supersededBy) return false;
+  if (t.supersededBy || !requirementReady(w, t.requirements)) return false;
   const investigation = t.dispute && w.concerns[t.dispute]?.decision;
   if (investigation) {
     try { decisionVersion(w, investigation.decision, investigation.version); } catch { return false; }
@@ -147,6 +148,7 @@ export function assertArtifactWrite(w: Workflow, actorID: string, resources: rea
   const t = actor?.assignment && w.assignments[actor.assignment];
   if (!t || !["running"].includes(t.state) || t.supersededBy) throw new Error("Artifact writes require a current running assignment; Ash/GM route edits to its owner");
   if (!assignmentReady(w, t)) throw new Error("Assignment depends on an unresolved/obsolete decision");
+  assertRepairAdmission(w, t.requirements);
   for (const resource of resources) {
     const physicalRoot = physicalPath(resolve(w.directory));
     const target = physicalPath(resolve(w.directory, resource));

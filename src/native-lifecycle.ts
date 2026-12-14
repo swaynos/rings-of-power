@@ -1,4 +1,4 @@
-import { Cause, Effect } from "effect";
+import { Cause, Effect, Option } from "effect";
 import { randomUUID } from "node:crypto";
 import { PermissionPolicy } from "@opencode/core/permission/policy";
 import type { Store } from "./store.js";
@@ -35,7 +35,7 @@ export function authority(w: Workflow, id: string) {
     seen.add(current.id); chain.push({ actor: current.id, assignment: current.assignment, supersededBy: current.assignment ? w.assignments[current.assignment]?.supersededBy : undefined, state: current.assignment ? w.assignments[current.assignment]?.state : undefined, cancellation: current.sessionID ? w.cancellations[current.sessionID] : undefined });
     current = w.actors[current.parent];
   }
-  const roleActions = actor?.role === "game-master" ? ["plan", "assign", "accept_assignment", "rework", "supersede", "investigate", "decision_open", "decision_resolve", "decision_reopen", "disposition", "evidence", "message", "concern_response", "continue", "accept"]
+  const roleActions = actor?.role === "game-master" ? ["goal_requirement", "goal_candidate", "goal_recovery", "goal_wait", "plan", "assign", "accept_assignment", "rework", "supersede", "investigate", "decision_open", "decision_resolve", "decision_reopen", "disposition", "evidence", "message", "concern_response", "continue", "accept"]
     : actor?.role === "ash-nazg" ? ["message", "human_input", "concern_response", "rings_decision_ask", "continue"]
     : actor?.role === "owner" ? ["assign", "evidence", "result", "accept_assignment", "rework", "supersede", "message", "concern_response", "continue"]
     : ["worker", "wizard"].includes(actor?.role ?? "") ? ["evidence", "result", "message", "concern_response"] : ["evidence", "review_result", "message", "concern_response"];
@@ -59,6 +59,23 @@ export const confirmedAdmission = (w: Workflow, d: Dispatch, parentSessionID: st
     && actorMode(w, d.actor) !== "fenced";
 };
 export const busy = (s: { time: { busy?: unknown; idle?: unknown } }, millis: (t: any) => number) => !!s.time.busy && (!s.time.idle || millis(s.time.busy) > millis(s.time.idle));
+
+/** A completed native coordinator join, not active-list absence or an interrupt
+ * acknowledgement, can disprove a stale busy projection. Callers must additionally
+ * fence workflow sequence/admissions and pending/background/cancellation records.
+ * A new busy epoch or an uncompleted bounded join never grants authority. */
+export function nativeIdleProof<S extends { time: { busy?: unknown; idle?: unknown } }, E1, R1, E2, R2>(
+  inspect: () => Effect.Effect<S, E1, R1>, join: () => Effect.Effect<unknown, E2, R2>, millis: (t: any) => number,
+) {
+  return Effect.gen(function* () {
+    const before = yield* inspect();
+    if (!busy(before, millis)) return true;
+    const epoch = before.time.busy === undefined ? undefined : millis(before.time.busy);
+    if (Option.isNone(yield* join().pipe(Effect.timeoutOption("50 millis")))) return false;
+    const after = yield* inspect();
+    return !busy(after, millis) || epoch !== undefined && after.time.busy !== undefined && millis(after.time.busy) === epoch;
+  });
+}
 
 /** Never reentrant. The lease belongs to this invocation, not the plugin instance.
  * Used only around admission/inspection, never around model execution or progress. */

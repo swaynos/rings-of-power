@@ -4,7 +4,7 @@ import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Store } from "../src/store.js";
-import { Engine, stable } from "../src/engine.js";
+import { Engine, stable } from "./procedural-engine.js";
 import { invariant, perspectives } from "../src/schema.js";
 function setup(window = 10) {
   let clock = 100; const store = new Store(":memory:"); const engine = new Engine(store, () => clock, window);
@@ -240,6 +240,7 @@ test("a worker can respond directly without taking disposition or reopening auth
 test("baseline failure selection produces an actionable error without weakening acceptance", () => {
   const f = setup();
   f.engine.evidence(f.id, "gm-session", "baseline", { artifact: "invoice.mjs", identity: "broken-v1", method: "node --test", result: "fail", behavior: "The old formula fails", limits: "Baseline" });
+  f.engine.goalRecovery(f.id, "gm-session", "bounded-fixture-repair", { action: "begin", requirement: "objective", classification: "defect", hypothesis: "Wrong formula", change: "Correct formula", expected: "Four regression cases pass" });
   f.engine.evidence(f.id, "gm-session", "repaired", { artifact: "invoice.mjs", identity: "fixed-v1", method: "node --test", result: "pass", behavior: "The repaired formula passes", limits: "Four cases" });
   const ids = Object.keys(f.get().evidence);
   assert.throws(() => f.engine.accept(f.id, "gm-session", "bad-selection", "fixed-v1", ids, "Test"), /Invalid selected evidence:.*fail.*Preserve baseline failures/);

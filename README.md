@@ -19,9 +19,7 @@ A challenge to a plan is useful evidence, not a coordination failure.
 The purpose is to expose conflicts and tradeoffs before they reshape the project,
 not to manufacture arguments or reward obstruction.
 
-> **Status:** Active council rewrite candidate under validation — not yet a
-> published release. See [implementation status](docs/implementation-status.md)
-> for current evidence and open work.
+> **Status:** Goal-preserving recovery candidate under validation. Source, installed-package, real-model and local deployment evidence are separate gates. See [goal recovery](docs/goal-recovery.md) and the validation records; historical trial failures remain retained.
 
 ## The cast of Middle-earth
 
@@ -173,6 +171,13 @@ remain advisory; they inform decisions without altering permissions.
 
 See [Wizards and disputes](docs/wizards-and-disputes.md) for a walkthrough of a
 dispute, investigation, and revision when new evidence arrives.
+
+## Goal-preserving recovery
+
+Required outcomes survive replanning. Passing report accuracy cannot replace failed
+product behavior. Recovery, precise waits and exhaustion retain the unfinished goal;
+explicit human closed-council continuation preserves history and leaves it stopped.
+See [the contract, tools and migration procedure](docs/goal-recovery.md).
 
 ## Autonomous coordination
 

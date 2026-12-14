@@ -67,7 +67,7 @@ test("WAL and aggregate growth are counted without materializing files", () => {
   } finally { f.close(); }
 });
 test("real transactions stop below the small store ceiling and preserve the last commit", () => {
-  const f = fixture({ storeBytes: 512 * 1024 });
+  const f = fixture({ storeBytes: 1024 * 1024 });
   try {
     let commits = 0; let last = f.store.get(f.id)!;
     for (let n = 0; n < 30; n++) {
@@ -121,7 +121,7 @@ test("clearing a resource fence neither resumes Stop nor settles uncertain admis
   } finally { f.close(); }
 });
 test("SQLite FULL rolls back the complete receipt and leaves a durable recovery fence", () => {
-  const f = fixture({ storeBytes: 512 * 1024 });
+  const f = fixture({ storeBytes: 1024 * 1024 });
   try {
     const before = f.store.get(f.id)!;
     assert.throws(() => f.store.change(f.id, "too-large-for-page-reservation", w => {
