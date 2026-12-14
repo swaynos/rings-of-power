@@ -61,7 +61,7 @@ function harness(options: { reviewWindow?: number; virtualClock?: boolean } = {}
   let n = 0;
   const caller: any = { sessionID: "ses_root", agent: "ash-nazg", messageID: "msg_fixture", id: "call_fixture", progress: () => Effect.void, tool: {} };
   const invoke = (name: string, input: any = {}) => tools[name].execute(input, { ...caller, id: `call_${++n}` });
-  const command = (name: string, text = "") => commands[name].execute({ sessionID: "ses_root", prompt: { text } });
+  const command = (name: string, text = "", sessionID = "ses_root") => commands[name].execute({ sessionID, prompt: { text } });
   const run = (body: () => Effect.Effect<any, any, any>) => {
     const program = Effect.scoped(Effect.gen(function* () {
      yield* buildPlugin({ statePath: path, ...options }).effect(context);
@@ -978,3 +978,108 @@ test("reporting installs a prospective notice while reported/accepted authority 
     assert.equal(f.calls.creates, 0, "the harness invokes no native model task");
   }));
 });
+
+for (const command of ["rings-recover", "rings-upgrade", "rings-goal-reconcile"] as const) {
+  const setup = () => {
+    const f = harness();
+    f.engine.bind(f.id, f.d.id, "ses_child"); f.engine.transitionDispatch(f.id, f.d.id, "started");
+    f.engine.message(f.id, "ses_root", "human-boundary-message", "gm", "Controlled private boundary observation");
+    if (command === "rings-goal-reconcile") f.engine.goalWait(f.id, "ses_child", "human-boundary-wait", { action: "wait", requirement: "objective", kind: "unknown", owner: "fixture operator", condition: "Exact native effects verified settled", reason: "Private unknown-effect fixture" });
+    f.store.change(f.id, "human-boundary-fixture", w => {
+      for (const d of Object.values(w!.dispatches)) d.state = "cancelled";
+      for (const m of Object.values(w!.messages)) m.state = "cancelled";
+      w!.state = command === "rings-recover" ? "closed" : "stopped";
+      if (command !== "rings-goal-reconcile") delete w!.goal;
+      if (command === "rings-recover") w!.acceptedArtifact = "historical-blocked-report";
+      if (command === "rings-upgrade") delete w!.coordination;
+      return w!;
+    });
+    // Controlled old-writer contract: the human guard's own admission lease must
+    // not defeat the existing upgrade refusal for outstanding store leases.
+    f.store.db.prepare("UPDATE contract SET version=1").run();
+    return f;
+  };
+  const input = command === "rings-goal-reconcile" ? JSON.stringify({ requirement: "objective", reason: "Explicit operator verified native effects; no replay or resume" }) : "Explicit original-human recovery; retain history and leave stopped";
+
+  for (const stale of [false, true]) test(`${command}: ${stale ? "positive join of stale busy" : "idle"} old-epoch human recovery preserves Stop, orphan observations and history`, async () => {
+    const f = setup(); const joined: string[] = [];
+    await f.run(() => Effect.gen(function* () {
+      f.store.change(f.id, "human-boundary-known-orphan", w => {
+        w!.dispatches[f.d.id]!.observedSessions!.push("ses_duplicate");
+        w!.cancellations.ses_duplicate = "confirmed"; return w!;
+      });
+      if (stale) for (const sid of ["ses_child", "ses_duplicate"]) f.sessions[sid].time = { busy: DateTime.makeUnsafe(200), idle: DateTime.makeUnsafe(100) };
+      const nativeTimes = () => ["ses_child", "ses_duplicate"].map(sid => Object.fromEntries(Object.entries(f.sessions[sid].time).map(([key, value]) => [key, DateTime.toEpochMillis(value as DateTime.Utc)])));
+      const times = nativeTimes();
+      f.io.wait = i => Effect.sync(() => { joined.push(i.sessionID); });
+      const before = f.store.get(f.id)!, events = f.store.events(f.id);
+      yield* f.command(command, input);
+      const after = f.store.get(f.id)!;
+      assert.equal(after.state, "stopped");
+      assert.deepEqual(after.actors, before.actors);
+      assert.deepEqual(after.humanInputs, before.humanInputs);
+      assert.deepEqual(after.objectives.slice(0, before.objectives.length), before.objectives);
+      assert.deepEqual(f.store.events(f.id).slice(0, events.length), events);
+      assert.deepEqual(f.store.replay(f.id), after);
+      assert.deepEqual(nativeTimes(), times, "never forge native idle or busy timestamps");
+      assert.deepEqual(joined.sort(), stale ? ["ses_child", "ses_duplicate"] : []);
+      assert.equal(f.store.leased(f.id, Date.now()), false);
+      if (command === "rings-recover") assert.equal(after.goal!.closures[0]!.artifact, "historical-blocked-report");
+      else if (command === "rings-upgrade") assert.ok(after.goal && after.coordination);
+      else assert.equal(after.goal!.waits.objective, undefined);
+      assert.equal(f.store.writerEpoch(), command === "rings-goal-reconcile" ? 1 : 2);
+      assert.equal(f.calls.creates, 0); assert.equal(f.calls.synthetic, 0);
+    }));
+  });
+
+  for (const blocker of ["join-timeout", "join-error", "newer-execution", "workflow-changed", "lease-replaced", "release-workflow-change", "release-admission", "admission-busy", "background", "cancellation", "pending", "starting", "uncertain", "sending", "wrong-root", "active"] as const)
+    test(`${command}: human native quiescence cannot bypass ${blocker}`, async () => {
+      const f = setup(); let joins = 0;
+      await f.run(() => Effect.gen(function* () {
+        f.sessions.ses_child.time = { busy: DateTime.makeUnsafe(200), idle: DateTime.makeUnsafe(100) };
+        if (["background", "cancellation", "pending", "starting", "uncertain", "sending", "active"].includes(blocker)) f.store.change(f.id, `human-boundary-${blocker}`, w => {
+          if (blocker === "background") w!.background.job = { sessionID: "ses_child", kind: "shell" };
+          else if (blocker === "cancellation") w!.cancellations.ses_child = "pending:fixture";
+          else if (blocker === "sending") Object.values(w!.messages)[0]!.state = "sending";
+          else if (blocker === "active") w!.state = "active";
+          else w!.dispatches[f.d.id]!.state = blocker as "pending" | "starting" | "uncertain";
+          return w!;
+        });
+        if (blocker === "admission-busy") assert.equal(f.store.acquire(f.id, "competing-human-guard", Date.now(), 60000), true);
+        f.io.wait = () => Effect.suspend(() => {
+          joins++;
+          if (blocker === "join-timeout") return Effect.never;
+          if (blocker === "join-error") return Effect.fail(new Error("Native coordinator join unavailable"));
+          if (blocker === "newer-execution") f.sessions.ses_child.time.busy = DateTime.makeUnsafe(200 + joins);
+          if (blocker === "workflow-changed") f.store.change(f.id, "external-change-during-human-join", w => w!);
+          if (blocker === "lease-replaced") f.store.db.prepare("UPDATE leases SET owner=? WHERE workflow=?").run("competing-human-guard", f.id);
+          return Effect.void;
+        });
+        const originalRelease = Store.prototype.release;
+        if (blocker === "release-workflow-change" || blocker === "release-admission") Store.prototype.release = function(id, token) {
+          originalRelease.call(this, id, token);
+          if (id !== f.id || token === "competing-human-guard") return;
+          if (blocker === "release-workflow-change") f.store.change(f.id, "external-change-after-human-join", w => w!);
+          else assert.equal(f.store.acquire(f.id, "competing-human-guard", Date.now(), 60000), true);
+        };
+        const before = f.store.get(f.id)!, history = f.store.events(f.id);
+        try {
+          const outcome = yield* (blocker === "wrong-root" ? f.command(command, input, "ses_child") : f.command(command, input)).pipe(Effect.exit);
+          assert.ok(Exit.isFailure(outcome), blocker);
+          const after = f.store.get(f.id)!;
+          assert.equal(after.state, before.state);
+          assert.deepEqual(after.goal, before.goal);
+          assert.deepEqual(after.coordination, before.coordination);
+          assert.deepEqual(after.objectives, before.objectives);
+          assert.deepEqual(after.actors, before.actors);
+          assert.deepEqual(f.store.events(f.id).slice(0, history.length), history);
+          assert.equal(after.sequence, before.sequence + (["workflow-changed", "release-workflow-change"].includes(blocker) ? 1 : 0));
+          assert.equal(f.store.writerEpoch(), 1, "refused recovery must not upgrade the writer contract");
+          assert.equal(DateTime.toEpochMillis(f.sessions.ses_child.time.idle), 100);
+          assert.equal(f.calls.creates, 0); assert.equal(f.calls.synthetic, 0);
+          if (["join-timeout", "join-error", "newer-execution", "workflow-changed", "lease-replaced", "release-workflow-change", "release-admission"].includes(blocker)) assert.equal(joins, 1);
+          else assert.equal(joins, 0);
+        } finally { Store.prototype.release = originalRelease; f.store.release(f.id, "competing-human-guard"); }
+      }));
+    });
+}

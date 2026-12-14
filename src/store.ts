@@ -299,7 +299,30 @@ export class Store {
         ...Object.keys(state.cancellations),
       ]);
       this.db.prepare("DELETE FROM session_index WHERE workflow=?").run(id);
-      for (const sid of sessions) this.db.prepare("INSERT INTO session_index VALUES (?,?)").run(sid, id);
+      for (const sid of sessions) {
+        const indexed = this.db.prepare("SELECT workflow FROM session_index WHERE sessionID=?").get(sid) as { workflow: string } | undefined;
+        if (indexed && indexed.workflow !== id) {
+          const routed = this.get(indexed.workflow)!;
+          if (sid !== state.root || sid !== routed.root) throw new Error("A native participant already belongs to another council");
+          if (state.continuity?.predecessor === routed.id && routed.state === "closed" &&
+            state.continuity.predecessorSequence === routed.sequence &&
+            state.continuity.predecessorSHA256 === createHash("sha256").update(JSON.stringify(routed)).digest("hex")) {
+            this.db.prepare("UPDATE session_index SET workflow=? WHERE sessionID=? AND workflow=?").run(id, sid, routed.id);
+            continue;
+          }
+          // Scope audits on a retained closed predecessor must not steal the
+          // original human root back from its linked execution.
+          let next: Workflow | undefined = routed; const seen = new Set<string>();
+          while (next?.continuity && !seen.has(next.id)) {
+            seen.add(next.id);
+            if (state.state === "closed" && next.continuity.predecessor === state.id) break;
+            next = this.get(next.continuity.predecessor);
+          }
+          if (state.state === "closed" && next?.continuity?.predecessor === state.id) continue;
+          throw new Error("Original-root routing requires a verified closed-predecessor handoff");
+        }
+        this.db.prepare("INSERT INTO session_index VALUES (?,?)").run(sid, id);
+      }
       this.fault?.("before-commit");
       this.db.exec("COMMIT"); return state;
     } catch (error) { try { this.db.exec("ROLLBACK"); } catch { /* Preserve the original persistence failure. */ } throw error; }

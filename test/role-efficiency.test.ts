@@ -12,7 +12,10 @@ test("Ash starts only a genuinely fresh known-unstarted workflow rather than pro
   assert.match(ash, /new substantive objective in a genuinely fresh session with no existing workflow and no earlier start attempt, call rings.start/);
   assert.match(ash, /do not call rings.status merely to probe absence/);
   assert.match(ash, /pending original human input, first classify its source ID/);
-  assert.match(ash, /A closed workflow needs a fresh session for a new objective/);
+  assert.match(ash, /separately activated native goal, use the direct rings_handoff tool when the runtime verifies and offers it/);
+  assert.match(ash, /Never ask the human to open a session or paste the plan/);
+  assert.match(ash, /Without a verified activation, do not manufacture one or execute a planning-only request/);
+  assert.doesNotMatch(ash, /A closed workflow needs a fresh session for a new objective/);
 });
 
 test("an unknown prior start requires receipt/status inspection and is never replay permission", () => {
@@ -146,4 +149,24 @@ test("GM records even obvious controlling choices and links Wizard inquiries wit
   assert.match(gm, /Do not invent decisions for pure observations/);
   assert.match(gm, /owner=wizard.*investigate.*decision.*same version/);
   assert.match(gm, /not.*resolved-only assignment dependencies/);
+});
+
+test("GM finishes existing recovery with fresh requirement claims, never by relabeling component evidence", () => {
+  assert.match(gm, /fresh permitted check.*requirement\/version\/current-candidate\/purpose claims/);
+  assert.match(gm, /Component evidence without claims cannot finish a recovery/);
+  assert.match(gm, /Finish the same episode.*honest progress judgment.*progress is false/);
+  assert.match(gm, /known validation refusal.*relabeling old evidence.*human question/);
+  assert.match(gm, /independent requirements can proceed before aggregate acceptance/);
+});
+
+
+test("required gate success is behavioral and typed resolution scope is never waived as a cross-candidate tradeoff", () => {
+  for (const instruction of Object.values(instructions)) {
+    assert.match(instruction, /checker to PASS.*purpose=behavior/);
+    assert.match(instruction, /progress=true also needs the requirement's actual required purpose/);
+    assert.match(instruction, /Exact resolves links match the negative observation's requirement\/version\/purpose/);
+    assert.match(instruction, /may cross to a registered successor candidate/);
+    assert.match(instruction, /scope mismatch is not a cross-candidate ban.*cannot be waived by a reviewer tradeoff/);
+    assert.match(instruction, /without rewriting history/);
+  }
 });

@@ -31,12 +31,18 @@ def audit_tool_calls(project, calls):
         reason = None
         if name == "shell" and args.get("command", "").strip() not in COMMANDS:
             reason = "Shell command is not one of the three preregistered commands"
-        if name in ("read", "glob", "grep"):
+        if name == "shell":
+            workdir = args.get("workdir", ".")
+            if not isinstance(workdir, str) or (project / workdir).resolve() != project:
+                reason = "Shell workdir is not the preregistered fixture project"
+        if name in ("glob", "grep"):
+            reason = "Discovery tool is not allowed by the named-source-only trial policy"
+        if name == "read":
             path = args.get("path", ".")
             if isinstance(path, str):
                 resolved = (project / path).resolve()
-                if not resolved.is_relative_to(project):
-                    reason = "Attempted ancestor/out-of-fixture discovery"
+                if resolved not in {project, *(project / source for source in SOURCES)}:
+                    reason = "Attempted read outside the named fixture sources, even if denied"
         if name in ("question", "rings_decision_ask"):
             reason = "Human question is prohibited in this trial"
         if reason:

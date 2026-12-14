@@ -84,6 +84,7 @@ test("human wait holds only its dependent assignments, not independent work", ()
 });
 test("recovery is finite, persists across reload/replanning, and repeated nonprogress requires investigation", () => {
   const f = fixture(); try {
+    f.e.goalCandidate(f.id, "gm", "observed-baseline", "product-v1", "Actual candidate exercised by the bounded observation");
     for (let n = 0; n < 2; n++) {
       f.e.goalRecovery(f.id, "gm", "begin:" + n, { action: "begin", requirement: "objective", classification: "measurement", hypothesis: "Evaluator may omit movement question", change: "Inspect recorded questions", expected: "Distinguish absent elicitation from misunderstood flow" });
       const id = Object.keys(f.get().goal!.recoveries).at(-1)!; const proof = f.observation("no-progress:" + n, "unverified", "report");
@@ -101,6 +102,7 @@ test("goal-wide budget cannot reset by adding requirement aliases or changing ca
   const f = fixture(); try {
     f.e.stop(f.id, "stop"); f.e.goalPolicy(f.id, "root", "policy", { perRequirement: 1, total: 1, nonprogress: 2 }, "Bounded fixture");
     f.store.change(f.id, "native-confirm", w => { w!.cancellations = {}; return w!; }); f.e.resume(f.id, "human");
+    f.e.goalCandidate(f.id, "gm", "observed-baseline", "product-v1", "Actual candidate exercised by the bounded setup observation");
     f.e.goalRecovery(f.id, "gm", "begin", { action: "begin", requirement: "objective", classification: "setup", hypothesis: "Path bug", change: "Absolute path", expected: "Setup succeeds" });
     const ep = Object.keys(f.get().goal!.recoveries)[0]!; const proof = f.observation("failure", "fail", "report");
     f.e.goalRecovery(f.id, "gm", "finish", { action: "finish", episode: ep, evidence: [proof], progress: false, rationale: "Setup still fails" });
@@ -235,6 +237,7 @@ test("a failed subject observation does not mean a requested assessment failed",
 });
 test("bounded measurement recovery corrects an assessment claim without changing its raw finding", () => {
   const f = fixture("assessment"); try {
+    f.e.goalCandidate(f.id, "gm", "observed-baseline", "product-v1", "Actual candidate exercised by the bounded observation");
     const wrongClaim = f.observation("misbound-product-failure", "fail", "assessment");
     f.e.goalRecovery(f.id, "gm", "measurement", { action: "begin", requirement: "objective", classification: "measurement", hypothesis: "Subject failure was incorrectly attributed to assessment completion", change: "Freshly substantiate the accurate negative assessment; retain subject failure", expected: "Supported assessment succeeds without claiming repaired behavior" });
     const episode = Object.keys(f.get().goal!.recoveries)[0]!;
@@ -272,5 +275,63 @@ test("assessment decomposition cannot add direct or transitive product-conforman
     assert.equal(f.get().goal!.requirements.analysis!.purpose, "assessment");
     assert.equal(f.get().goal!.requirements.subject!.required, false);
     assert.deepEqual(f.store.replay(f.id), f.get());
+  } finally { f.store.close(); }
+});
+
+
+test("same-purpose supplemental observations resolve across candidates without satisfying the required assessment", () => {
+  const f = fixture(); try {
+    f.e.goalRequirement(f.id, "gm", "gate-report", { key: "gate-report", text: "Accurately assess a prescribed gate", criterion: "Record and accurately explain the actual gate outcome, including failure", purpose: "assessment", required: true, dependencies: [] });
+    f.e.goalCandidate(f.id, "gm", "baseline", "product-v1", "Actual observed baseline");
+    const failed = f.observation("subject-gate-failed", "fail", "behavior", "product-v1", [], "gate-report");
+    f.e.goalRecovery(f.id, "gm", "gate-recovery", { action: "begin", requirement: "gate-report", classification: "measurement", hypothesis: "Keep subject behavior distinct from assessment accuracy", change: "Observe the actual corrected successor and preserve its prior negative", expected: "Same-purpose exact negative linkage with a separate accurate assessment" });
+    const episode = Object.keys(f.get().goal!.recoveries)[0]!;
+    f.e.goalCandidate(f.id, "gm", "successor", "product-v2", "A separately authorized corrected artifact, not a relabeled baseline");
+    const before = f.get();
+    assert.throws(() => f.observation("assessment-cannot-resolve-behavior", "pass", "assessment", "product-v2", [failed], "gate-report"), /same requirement\/version\/purpose|same requirement\/criterion/);
+    assert.deepEqual(f.get(), before);
+    const repaired = f.observation("same-purpose-subject-correction", "pass", "behavior", "product-v2", [failed], "gate-report");
+    assert.equal(requirementState(f.get(), "gate-report").state, "recovering", "A behavior pass does not substitute for the requested supported assessment or finish its active episode");
+    assert.equal(f.get().evidence[failed]!.result, "fail");
+    const assessment = f.observation("separate-supported-assessment", "pass", "assessment", "product-v2", [], "gate-report");
+    f.e.goalRecovery(f.id, "gm", "finish-gate", { action: "finish", episode, evidence: [repaired, assessment], progress: true, rationale: "Accurate assessment and the separate observed same-purpose correction are both retained" });
+    assert.equal(requirementState(f.get(), "gate-report").state, "satisfied");
+    assert.equal(requirementState(f.get(), "objective").state, "unverified", "No unrelated delivery behavior is inferred");
+    assert.deepEqual(f.store.replay(f.id), f.get());
+  } finally { f.store.close(); }
+});
+
+for (const scope of ["stale-progress", "stale-nonprogress", "assessment-is-not-behavior-progress"] as const)
+  test(`recovery finish refuses ${scope} transactionally and reuses its existing episode`, () => {
+    const f = fixture(); try {
+      f.e.goalCandidate(f.id, "gm", "baseline", "product-v1", "Actual baseline");
+      const failed = f.observation("original-negative", "fail", "behavior");
+      f.e.goalRecovery(f.id, "gm", "begin-scope", { action: "begin", requirement: "objective", classification: "defect", hypothesis: "The original behavior fails", change: "Observe one authorized successor repair", expected: "Fresh requirement/version/current-candidate/behavior evidence" });
+      const episode = Object.keys(f.get().goal!.recoveries)[0]!;
+      f.e.goalCandidate(f.id, "gm", "successor", "product-v2", "Actual successor candidate");
+      const wrongPurpose = scope === "assessment-is-not-behavior-progress";
+      const proof = f.observation("wrong-scope-proof", "pass", wrongPurpose ? "assessment" : "behavior", wrongPurpose ? "product-v2" : "product-v1");
+      const before = f.get(), history = f.store.events(f.id);
+      assert.throws(() => f.e.goalRecovery(f.id, "gm", "refuse-wrong-scope", { action: "finish", episode, evidence: [proof], progress: scope !== "stale-nonprogress", rationale: "Known wrong-scope proof must not finish the episode" }), /current candidate.*purpose|requirement.*current candidate.*purpose/i);
+      assert.deepEqual(f.get(), before); assert.deepEqual(f.store.events(f.id), history);
+      const proper = f.observation("fresh-correct-scope", "pass", "behavior", "product-v2", [failed]);
+      f.e.goalRecovery(f.id, "gm", "finish-same-episode", { action: "finish", episode, evidence: [proper], progress: true, rationale: "Fresh correct-scope behavior explicitly resolves the exact baseline negative" });
+      assert.equal(Object.keys(f.get().goal!.recoveries).length, 1);
+      assert.equal(f.get().goal!.recoveries[episode]!.state, "finished");
+      assert.equal(f.get().evidence[failed]!.result, "fail");
+    } finally { f.store.close(); }
+  });
+
+test("recovery finish requires a declared observed candidate even for honest nonprogress", () => {
+  const f = fixture(); try {
+    f.e.goalRecovery(f.id, "gm", "begin-unregistered", { action: "begin", requirement: "objective", classification: "setup", hypothesis: "Known setup issue", change: "Make one bounded observation", expected: "An honest scoped nonprogress receipt" });
+    const episode = Object.keys(f.get().goal!.recoveries)[0]!, proof = f.observation("unregistered-probe", "unverified", "assessment");
+    const before = f.get();
+    assert.throws(() => f.e.goalRecovery(f.id, "gm", "cannot-finish-unregistered", { action: "finish", episode, evidence: [proof], progress: false, rationale: "No current candidate has been declared" }), /current candidate.*purpose|requirement.*current candidate.*purpose/i);
+    assert.deepEqual(f.get(), before);
+    f.e.goalCandidate(f.id, "gm", "record-observed-baseline", "product-v1", "Actual identity of the retained unverified setup observation");
+    f.e.goalRecovery(f.id, "gm", "finish-existing-nonprogress", { action: "finish", episode, evidence: [proof], progress: false, rationale: "Observed current candidate remains unverified; no behavior progress is claimed" });
+    assert.equal(f.get().goal!.recoveries[episode]!.progress, false);
+    assert.notEqual(requirementState(f.get(), "objective").state, "satisfied");
   } finally { f.store.close(); }
 });

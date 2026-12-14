@@ -1,12 +1,13 @@
 import { createHash } from "node:crypto";
+import type { AutomaticDiagnosis, ProgressReceipt } from "./progress.js";
 import type { Evidence, Objective, Workflow } from "./schema.js";
 import { decisionVersion } from "./decisions.js";
 
 export type GoalClaim = { requirement: string; version: number; candidate: string; purpose: "behavior" | "assessment" | "report"; resolves?: string[] };
 export type Requirement = { id: string; version: number; source: string; text: string; criterion: string; purpose: "behavior" | "assessment" | "approval"; required: boolean; dependencies: string[]; approval?: { decision: string; version: number }; created: number };
-export type Recovery = { id: string; requirement: string; classification: "defect" | "measurement" | "setup"; hypothesis: string; change: string; expected: string; sequence: number; state: "running" | "finished"; evidence?: string[]; progress?: boolean; rationale?: string; finishedAt?: number };
+export type Recovery = { inheritedFrom?: string; id: string; requirement: string; classification: "defect" | "measurement" | "setup"; hypothesis: string; change: string; expected: string; sequence: number; state: "running" | "finished"; evidence?: string[]; progress?: boolean; rationale?: string; finishedAt?: number };
 export type GoalWait = { kind: "human" | "external" | "authorization" | "unknown"; owner: string; condition: string; reason: string; decision?: { decision: string; version: number }; sequence: number };
-export type Goal = { version: 1; kind: "delivery" | "assessment"; source: string; specification: string; sourceHash: string; requirements: Record<string, Requirement>; candidate?: string; candidates: Array<{ identity: string; predecessor?: string; rationale: string; sequence: number }>; waits: Record<string, GoalWait>; recoveries: Record<string, Recovery>; policy: { perRequirement: number; total: number; nonprogress: number }; outcome: "open" | "waiting" | "exhausted" | "succeeded"; closures: Array<{ artifact: string; sequence: number; revision: number; reason: string }>; revision: number };
+export type Goal = { progress?: ProgressReceipt; diagnoses?: Record<string, AutomaticDiagnosis>; version: 1; kind: "delivery" | "assessment"; source: string; specification: string; sourceHash: string; requirements: Record<string, Requirement>; candidate?: string; candidates: Array<{ identity: string; predecessor?: string; rationale: string; sequence: number }>; waits: Record<string, GoalWait>; recoveries: Record<string, Recovery>; policy: { perRequirement: number; total: number; nonprogress: number }; outcome: "open" | "waiting" | "exhausted" | "succeeded"; closures: Array<{ artifact: string; sequence: number; revision: number; reason: string }>; revision: number };
 const nonempty = (s: string, name: string) => { if (typeof s !== "string" || !s.trim()) throw new Error(`${name} must not be empty`); return s; };
 export const digest = (s: string) => createHash("sha256").update(s).digest("hex");
 export function newGoal(o: Omit<Objective, "revision">, sequence = 1, revision = 1): Goal {
@@ -59,8 +60,8 @@ export function validateClaims(w: Workflow, e: Evidence): void {
     if (gCandidate(w) && !goal(w).candidates.some(x => x.identity === c.candidate)) throw new Error("Claim candidate is not in the registered candidate lineage");
     for (const id of c.resolves ?? []) {
       const old = w.evidence[id];
-      if (!old || old.sequence >= e.sequence || old.result === "pass" || !old.claims?.some(x => x.requirement === r.id && x.version === r.version && x.purpose === r.purpose)) throw new Error(`Resolution ${id} is not an earlier negative observation of the same requirement/criterion`);
-      if (e.result !== "pass" || c.purpose !== r.purpose) throw new Error("Only a passing observation of the required claim can resolve its negative evidence; supported assessment corrections resolve assessment accounting, never the underlying product failure");
+      if (!old || old.sequence >= e.sequence || old.result === "pass" || !old.claims?.some(x => x.requirement === r.id && x.version === r.version && x.purpose === c.purpose)) throw new Error(`Resolution ${id} is not an earlier negative observation of the same requirement/version/purpose ${r.id}@${r.version}/${c.purpose}. Candidate predecessors are allowed; this is not a cross-candidate restriction. Required outcome purpose remains ${r.purpose}; an assessment/report cannot resolve a behavior failure. Preserve the old record, inspect its actual claim scope, and use a fresh matching-purpose observation, never a waiver or relabeling.`);
+      if (e.result !== "pass") throw new Error("Only a passing observation of the same claim purpose can resolve its negative evidence; supported assessment corrections resolve assessment accounting, never the underlying product failure");
       if (!Object.values(goal(w).recoveries).some(x => x.requirement === r.id && x.sequence < e.sequence && (x.finishedAt === undefined || x.finishedAt > old.sequence))) throw new Error("Resolve a required failure through a recorded bounded goal_recovery episode before recording its corrected pass. Use measurement recovery for a mistaken assessment claim, preserving the raw finding; renaming assignments does not bypass recovery accounting");
     }
   }
@@ -121,8 +122,20 @@ export function recoveryBegin(w: Workflow, id: string, input: Omit<Recovery, "id
   if (episodes.length >= g.policy.perRequirement || Object.keys(g.recoveries).length >= g.policy.total) throw new Error("Recovery budget exhausted; original goal remains incomplete. Human policy change required; renaming work cannot reset the goal-wide budget.");
   const last = episodes.slice(-g.policy.nonprogress);
   if (last.length === g.policy.nonprogress && last.every(x => x.progress === false)) {
-    const barrier = Math.max(...last.map(x => x.sequence));
-    const investigated = Object.values(w.assignments).some(t => w.actors[t.actor]?.role === "wizard" && t.state === "accepted" && (t.changedAtSequence ?? 0) > barrier && t.evidence.some(id => w.evidence[id]?.result === "pass"));
+    const barrier = Math.max(...last.map(x => x.inheritedFrom ? 0 : x.finishedAt ?? x.sequence));
+    const investigated = Object.values(w.assignments).some(t => {
+      const concern = t.dispute ? w.concerns[t.dispute] : undefined;
+      return w.actors[t.actor]?.role === "wizard" && t.state === "accepted" &&
+        t.requirements?.includes(r.id) && (t.changedAtSequence ?? 0) > barrier &&
+        !!concern && ["evidence", "change"].includes(concern.disposition) && concern.acknowledged &&
+        (t.disputeVersion ?? 0) === concern.dispositionVersion - 1 &&
+        t.evidence.some(id => {
+          const e = w.evidence[id];
+          return e?.result === "pass" && e.revision === w.objectives.at(-1)!.revision && e.sequence > barrier &&
+            e.claims?.some(c => c.requirement === r.id && c.version === r.version &&
+              ["assessment", "behavior"].includes(c.purpose) && (!g.candidate || c.candidate === g.candidate));
+        });
+    });
     if (!investigated) throw new Error("Repeated nonprogress requires a fresh accepted Wizard diagnosis, not another blind retry");
   }
   g.recoveries[id] = { ...input, id, sequence: w.sequence + 1, state: "running" }; g.outcome = Object.keys(g.waits).length ? "waiting" : "open";
@@ -131,7 +144,8 @@ export function recoveryFinish(w: Workflow, id: string, evidence: string[], prog
   const g = goal(w), r = g.recoveries[id]; if (!r || r.state !== "running") throw new Error("No running recovery episode");
   nonempty(rationale, "Progress rationale");
   if (!evidence.length || evidence.some(id => !w.evidence[id] || w.evidence[id]!.sequence <= r.sequence || w.evidence[id]!.revision !== w.objectives.at(-1)!.revision)) throw new Error("Recovery finish requires new current evidence after its admission");
-  if (!evidence.some(id => w.evidence[id]!.claims?.some(c => c.requirement === r.requirement && c.version === requirement(w, r.requirement).version))) throw new Error("Recovery evidence must address its own requirement, not unrelated passing work");
+  const required = requirement(w, r.requirement);
+  if (!g.candidate || !evidence.some(id => w.evidence[id]!.claims?.some(c => c.requirement === r.requirement && c.version === required.version && c.candidate === g.candidate && (!progress || c.purpose === required.purpose)))) throw new Error(`Recovery evidence must address its own requirement ${r.requirement}@${required.version}, current candidate ${g.candidate ?? "<undeclared>"}, and purpose ${progress ? required.purpose : "of the actual scoped nonprogress observation"}. Component evidence without claims, stale-candidate observations and assessment/report accuracy substituted for required behavior cannot finish a progress claim. After accepting the component, declare the observed candidate, perform a fresh permitted check and record claims for this exact requirement/version/current candidate/purpose, naming exact negative IDs in resolves on a repaired passing observation. An honest progress=false diagnosis may use its actual assessment/report purpose but still needs the current candidate; it never satisfies a behavior gate. Finish this existing episode; never relabel old evidence, waive a required linkage or start another episode for this known validation refusal.`);
   if (Object.values(w.assignments).some(t => t.requirements?.includes(r.requirement) && ["running", "pending"].includes(t.state))) throw new Error("Recovery work is still running; finish only after its native outcome is reconciled");
   r.state = "finished"; r.finishedAt = w.sequence + 1; r.evidence = [...evidence]; r.progress = progress; r.rationale = rationale;
   g.outcome = Object.keys(g.waits).length ? "waiting" : Object.keys(g.recoveries).length >= g.policy.total || Object.values(g.recoveries).filter(x => x.requirement === r.requirement).length >= g.policy.perRequirement ? "exhausted" : "open";

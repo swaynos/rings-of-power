@@ -1,5 +1,7 @@
 import { newGoal, goal, goalSummary, assertRepairAdmission, addRequirement, candidate, validateClaims, assertGoalAcceptance, recoveryBegin, recoveryFinish, waitFor, wake, requirementReady, requirementState, requirement, type Requirement, type Recovery, type GoalWait } from "./goals.js";
 import { posix } from "node:path";
+import { progressSignal } from "./progress.js";
+import { assertActivation, contentHash, handoffCapsule, type GoalActivation, type Continuity } from "./continuity.js";
 import { isDeepStrictEqual } from "node:util";
 import { createHash } from "node:crypto";
 import { Store } from "./store.js";
@@ -12,12 +14,57 @@ const required = (text: string, field: string) => { if (!text?.trim()) throw new
 export class Engine {
   constructor(readonly store: Store, readonly now = Date.now, readonly reviewWindow = 120000) {}
   start(root: string, directory: string, objective: Omit<Objective, "revision">, operation: string): Workflow {
+    return this.create(root, directory, objective, operation);
+  }
+  startLinked(root: string, directory: string, activation: GoalActivation, input: Pick<Objective, "kind" | "interpretation" | "constraints" | "acceptance">, texts: Array<{ source: string; text: string; sha256: string }>): Workflow {
+    assertActivation(activation);
+    if (activation.root !== root) throw new Error("Native activation belongs to another original human root");
+    const id = `workflow-${stable(root, "native-goal", activation.id)}`;
+    const existing = this.store.get(id);
+    if (existing) {
+      if (existing.root !== root || existing.continuity?.nativeGoalID !== activation.id) throw new Error("Native activation identity conflict");
+      return existing; // Same exact activation never starts another executor.
+    }
+    const before = this.store.forSession(root);
+    if (!before || before.root !== root || before.state !== "closed" || before.directory !== directory) throw new Error("Only a closed original-root council can have a linked execution; Stop is never bypassed");
+    if (Object.keys(before.background).length || Object.values(before.cancellations).some(s => s !== "confirmed") ||
+      Object.values(before.dispatches).some(d => ["pending", "starting", "uncertain"].includes(d.state)) ||
+      Object.values(before.messages).some(m => m.state === "sending")) throw new Error("Predecessor native effects remain unresolved");
+    // A native new-goal handoff is not the human-only recovery of a
+    // prematurely closed delivery. Do not route around known unmet gates.
+    if (before.goal?.kind === "delivery") assertGoalAcceptance(before, before.acceptedArtifact!,
+      Object.values(before.evidence).filter(e => e.result === "pass").map(e => e.id));
+    const capsule = handoffCapsule(before, activation, texts);
+    const objective = { ...input, source: capsule.continuity.source, text: activation.objective, references: [capsule.reference] };
+    return this.create(root, directory, objective, `native-goal-handoff:${activation.id}`, capsule.continuity, before);
+  }
+  private create(root: string, directory: string, objective: Omit<Objective, "revision">, operation: string, continuity?: Continuity, predecessor?: Workflow): Workflow {
     if (this.store.writerEpoch() !== 2) throw new Error("Store writer upgrade required before starting a goal. Stop existing councils and use explicit /rings-upgrade; never start through an older writer epoch.");
-    const id = `workflow-${stable(root)}`;
+    const id = `workflow-${continuity ? stable(root, "native-goal", continuity.nativeGoalID) : stable(root)}`;
     return this.store.change(id, operation, old => {
+      if (continuity && (!predecessor || this.store.forSession(root)?.id !== predecessor.id ||
+        contentHash(JSON.stringify(this.store.get(predecessor.id))) !== continuity.predecessorSHA256))
+        throw new Error("Predecessor or original-root routing changed during delivery handoff");
       if (old) throw new Error("This session already has a workflow. Use its current tools or start a fresh session.");
       required(objective.text, "Objective"); required(objective.source, "Source"); required(objective.acceptance, "Acceptance");
       const w: Workflow = { schema: SCHEMA, id, root, directory, state: "active", generation: 0, sequence: 0, objectives: [{ ...objective, revision: 1 }], actors: { ash: { id: "ash", role: "ash-nazg", sessionID: root, parent: "" }, gm: { id: "gm", role: "game-master", parent: "ash" } }, coordination: { version: 1, decisions: {} }, goal: newGoal(objective), assignments: {}, reviews: {}, concerns: {}, evidence: {}, messages: {}, dispatches: {}, cancellations: {}, humanInputs: {}, humanExecution: false, background: {} };
+      if (continuity && predecessor) {
+        w.continuity = continuity;
+        w.coordination = structuredClone(predecessor.coordination ?? { version: 1, decisions: {} });
+        // A new candidate or linked execution must not replenish the repair
+        // budget of a delivery obligation. Assessment-only history is not a
+        // product repair attempt; its raw evidence remains in the full capsule.
+        if (predecessor.goal?.kind === "delivery") {
+          w.goal!.policy = structuredClone(predecessor.goal.policy);
+          w.goal!.recoveries = Object.fromEntries(Object.entries(predecessor.goal.recoveries).map(([id, r]) => [id, { ...structuredClone(r), inheritedFrom: r.inheritedFrom ?? predecessor.id }]));
+          w.goal!.diagnoses = structuredClone(predecessor.goal.diagnoses ?? {});
+          // Assessment-only follow-ups cannot acquire product-conformance
+          // gates. Prior approvals remain exact historical receipts, not an
+          // invented approval gate for a separate newly authorized local MVP.
+          if (objective.kind !== "assessment") for (const r of Object.values(predecessor.goal.requirements))
+            if (r.id !== "objective" && r.purpose !== "approval") w.goal!.requirements[r.id] = structuredClone(r);
+        }
+      }
       this.dispatch(w, "gm", "ash", "Coordinate this objective. First call rings.plan. The engine will invite all Three. Preserve and decompose the original goal with goal_requirement; root objective is mandatory. Declare candidate with goal_candidate. Passing report accuracy is not product behavior.\n" + JSON.stringify(objective), operation);
       return w;
     });
@@ -249,6 +296,58 @@ export class Engine {
       delete goal(w).waits[requirementID]; goal(w).outcome = "open";
     }, false);
   }
+  ensureGoalProgress(id: string): Workflow | undefined {
+    let current = this.store.get(id)!;
+    let signal = progressSignal(current);
+    if (!signal) return;
+    const g = current.goal!;
+    if (g.progress?.signature === signal.signature) {
+      if (signal.action !== "diagnose" || g.diagnoses?.[signal.requirement] ||
+        Object.keys(g.diagnoses ?? {}).length >= g.policy.total ||
+        !perspectives.every(p => Object.values(current.reviews).some(r => r.perspective === p && r.milestone === "plan" && r.revision === revision(current) && r.state !== "stale")) ||
+        Object.values(current.assignments).some(a => !a.supersededBy && a.requirements?.includes(signal!.requirement) && current.actors[a.actor]?.role === "wizard" && a.state !== "stale")) return;
+      const requirementID = signal.requirement;
+      const observations = requirementState(current, requirementID).evidence;
+      const noProgress = Object.values(g.recoveries).filter(r => r.requirement === requirementID && r.state === "finished" && r.progress === false).length;
+      const delegated = Object.values(current.coordination?.decisions ?? {}).find(d => {
+        const v = d.versions.at(-1); return v?.owner === "wizard" && v.status === "open";
+      });
+      // A bare native turn is not a failed recovery episode. Do not invent a
+      // diagnostic for intentionally idle/initial work without an observation
+      // or an actual delegated ambiguity.
+      if (!observations.length && noProgress < g.policy.nonprogress && !delegated) return;
+      const gm = current.actors.gm!.sessionID!;
+      const key = `automatic-diagnosis:${g.sourceHash}:${requirementID}`;
+      const concernID = `concern-${stable(key)}`;
+      const assignmentID = `assignment-${stable(key + ":assignment")}`;
+      // Existing typed operations retain each intent and deduplication key.
+      // This is a factual investigation, never a fabricated disagreement,
+      // approval, product observation or native invocation.
+      this.investigate(id, gm, key, { kind: "investigation", ...(delegated ? { decision: { decision: delegated.id, version: delegated.current } } : {}), property: `Progress of required outcome ${requirementID}`,
+        claim: `The authorized goal remains unmet after an actionable ownership notice, but no outcome, active work or precise wait covers the remaining action. ${signal.next}`,
+        evidence: observations, resolution: "Independent source-grounded diagnosis identifies a permitted next step or substantiates one exact missing external/authority condition without weakening the goal.",
+        reopen: "New current evidence changes the diagnosis or shows the proposed route does not advance the original outcome." });
+      this.assign(id, gm, key + ":assignment", { role: "wizard", objective: `Independently diagnose the blocker to ${requirementID}; do not ask the human to repeat the goal or choose routine scoring.`,
+        boundaries: "Read-only investigation within existing native permissions and the original objective. Preserve the full plan, settled decisions, failures, Stop and unknown-effect fences. Do not replay operations or infer missing observations or authority.",
+        acceptance: "Report a concrete supported recommendation and its limits, bound to the exact current requirement/version and candidate using assessment-purpose evidence. Distinguish a bad measurement from a product defect. Name any genuinely external missing condition precisely. This is diagnosis, not product delivery or permission.",
+        dependencies: [], writes: [], requirements: [requirementID], dispute: concernID, decisions: [] });
+      this.store.change(id, key + ":bound", w => {
+        if (!w || w.state !== "active") throw new Error("Goal stopped during automatic diagnosis; no native admission is implied");
+        w.goal!.diagnoses ??= {};
+        w.goal!.diagnoses[requirementID] ??= { concern: concernID, assignment: assignmentID, signature: signal!.signature, sequence: w.sequence + 1 };
+        this.send(w, "engine", "gm", "goal-investigation", `A bounded read-only Wizard assignment ${assignmentID} is prepared for unmet ${requirementID}, linked to actual concern ${concernID}. Admit this existing safe dispatch through rings.continue under your native permissions. Accept and disposition the findings before dependent recovery. No human question or new session is needed.`, key + ":notice");
+        return w;
+      });
+      return this.store.get(id);
+    }
+    if (this.store.hasOperation(id, `goal-progress:${signal.signature}`)) return;
+    return this.store.changeWhen(id, `goal-progress:${signal.signature}`, w => {
+      if (!w || progressSignal(w)?.signature !== signal!.signature) return;
+      w.goal!.progress = { signature: signal!.signature, requirement: signal!.requirement, action: signal!.action, sequence: w.sequence + 1 };
+      this.send(w, "engine", "gm", "goal-progress", signal!.next, `goal-progress:${signal!.signature}`);
+      return w;
+    });
+  }
   private assignmentPrompt(w: Workflow, assignment: Assignment): string {
     const dispute = assignment.dispute ? w.concerns[assignment.dispute] : undefined;
     return `Assignment ${assignment.id}.\n${JSON.stringify(assignment)}\n${dispute ? `Disputed question and direct response: ${JSON.stringify(dispute)}\nInvestigate independently. State what evidence would change the recommendation.` : ""}\nReport with rings.result. Do not claim completion from prose alone.`;
@@ -390,7 +489,7 @@ export class Engine {
         currentObjective.references = [...currentObjective.references ?? [], { source: previousGoal.source, text: previousGoal.specification, sha256: previousGoal.sourceHash }];
         const next = newGoal(currentObjective, w.sequence + 1, revision(w));
         for (const r of Object.values(previousGoal.requirements)) if (r.id !== "objective") next.requirements[r.id] = { ...r, version: r.version + 1 };
-        next.policy = previousGoal.policy; next.recoveries = previousGoal.recoveries; next.closures = previousGoal.closures; w.goal = next;
+        next.policy = previousGoal.policy; next.recoveries = previousGoal.recoveries; next.diagnoses = previousGoal.diagnoses; next.closures = previousGoal.closures; w.goal = next;
       }
       const current = Object.values(w.assignments).filter(a => a.revision === previous.revision && a.state !== "stale");
       const retained = new Set(current.filter(a => affected !== "all" && !affected.includes(a.id)).map(a => a.id));

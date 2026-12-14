@@ -45,7 +45,7 @@ test("synthetic-only startup fails closed; a fresh original human objective enab
     yield* host.session.wait({ sessionID: root.id }).pipe(Effect.timeout("5 seconds"));
     assert.equal(store.ids().length, 0, "synthetic text and the model interpretation cannot start a council");
     const refused = yield* host.session.context({ sessionID: root.id });
-    assert.match(JSON.stringify(refused), /A source human objective is required/);
+    assert.match(JSON.stringify(refused), /A source human objective or verified native goal is required/);
     attempted = false;
     const text = "Original human objective: inspect this private fixture without edits or external inference.";
     const original = yield* host.session.prompt({ sessionID: root.id, text });
@@ -321,7 +321,7 @@ test("human resume recovers an early-stopped unbound Game Master through its ori
     yield* host.session.wait({ sessionID: gm }).pipe(Effect.timeout("5 seconds"));
     const sessions = (yield* host.session.list({ directory: AbsolutePath.make(f.directory) })).data as Session.Info[];
     assert.equal(sessions.filter(s => s.agent === "rings-game-master").length, 1);
-    assert.equal(gmCalls, 1); assert.ok(continued);
+    assert.equal(gmCalls, 2, "One original GM turn plus one bounded unmet-goal ownership notice; never a second native GM"); assert.ok(continued);
     assert.equal(sessions.find(s => s.id === gm)!.parentID, root.id);
     yield* host.session.command({ sessionID: root.id, name: "rings-stop", text: "" });
   }))); } finally { store.close(); await preserveRecovery(f.root, "early-stop-native"); }

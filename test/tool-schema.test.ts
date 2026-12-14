@@ -96,8 +96,9 @@ for (const [label, S, wrap] of [["same-copy", Schema, toolInput], ["cross-copy",
 
 test("all typed Rings declarations, including native decision tools, use the input adapter", async () => {
   const plugin = await readFile(join(process.cwd(), "src/plugin.ts"), "utf8");
-  assert.equal((plugin.match(/input: toolInput\(/g) ?? []).length, 26);
+  assert.equal((plugin.match(/input: toolInput\(/g) ?? []).length, 27);
   assert.match(plugin, /name: "decision_ask"[\s\S]*?input: toolInput\(Schema\.Struct/);
   assert.match(plugin, /name: "decision_open"[\s\S]*?input: toolInput\(decisionInput\)/);
+  assert.match(plugin, /name: "handoff"[\s\S]*?input: toolInput\(Schema\.Struct/);
   assert.doesNotMatch(plugin, /input: Schema\.Struct\(/);
 });

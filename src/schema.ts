@@ -1,5 +1,6 @@
 import { assertGoal, type Goal, type GoalClaim } from "./goals.js";
 import { createHash } from "node:crypto";
+import { assertContinuity, type Continuity } from "./continuity.js";
 import { assertCoordination, type Coordination, type DecisionRef } from "./decisions.js";
 
 /** The only supported coordination contract. There are no legacy decoders. */
@@ -32,9 +33,10 @@ export type RootStatusReceipts = {
   nonHumanIDs?: string[];
   problem?: string;
 };
-export type Workflow = { goal?: Goal; coordination?: Coordination; schema: typeof SCHEMA; id: string; root: string; directory: string; state: "active" | "stopped" | "closed"; generation: number; sequence: number; objectives: Objective[]; actors: Record<string, Actor>; assignments: Record<string, Assignment>; reviews: Record<string, Review>; concerns: Record<string, Concern>; evidence: Record<string, Evidence>; messages: Record<string, Envelope>; dispatches: Record<string, Dispatch>; cancellations: Record<string, string>; humanInputs: Record<string, { text: string; state: "pending" | "conversation" | "correction"; native?: NativeHumanReceipt }>; humanExecution: boolean; rootStatus?: RootStatusReceipts; background: Record<string, { sessionID: string; kind: string }>; acceptedArtifact?: string; lateReports?: Record<string, LateReport> };
+export type Workflow = { continuity?: Continuity; goal?: Goal; coordination?: Coordination; schema: typeof SCHEMA; id: string; root: string; directory: string; state: "active" | "stopped" | "closed"; generation: number; sequence: number; objectives: Objective[]; actors: Record<string, Actor>; assignments: Record<string, Assignment>; reviews: Record<string, Review>; concerns: Record<string, Concern>; evidence: Record<string, Evidence>; messages: Record<string, Envelope>; dispatches: Record<string, Dispatch>; cancellations: Record<string, string>; humanInputs: Record<string, { text: string; state: "pending" | "conversation" | "correction"; native?: NativeHumanReceipt }>; humanExecution: boolean; rootStatus?: RootStatusReceipts; background: Record<string, { sessionID: string; kind: string }>; acceptedArtifact?: string; lateReports?: Record<string, LateReport> };
 export function assertCurrent(value: unknown): asserts value is Workflow {
   const w = value as Workflow;
+  if (w?.continuity !== undefined) assertContinuity(w.continuity);
   if (!w || w.schema !== SCHEMA) throw new Error(`Unsupported Rings schema. Expected ${SCHEMA}. Preserve history and start a fresh workflow.`);
   if (!w.id || !w.root || !Array.isArray(w.objectives) || !w.objectives.length || !w.actors || !w.assignments || !w.reviews || !w.concerns || !w.evidence || !w.messages || !w.dispatches || !w.background || !w.humanInputs || !w.cancellations || !["active", "stopped", "closed"].includes(w.state)) throw new Error("Invalid current Rings workflow record");
   for (const c of Object.values(w.concerns)) {
