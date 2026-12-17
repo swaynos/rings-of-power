@@ -12,5 +12,7 @@ dist/
 !VALIDATION-autonomous-council.md
 
 !docs/*.md
+docs/proteus-git-workflow.md
+
 !examples/scenarios/*/PROJECT.md
 __pycache__/
