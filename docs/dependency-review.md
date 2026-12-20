@@ -1,5 +1,35 @@
 # Dependency boundaries
 
+## Current upgrade target: 1.2.0
+
+The current development and peer contract is OpenCode **2.6.5**, with all four
+OpenCode libraries and the development CLI aligned. TypeScript is **7.1.2**,
+Node types **26.6.12**, the build runner **Node 26.15.1**, and npm **12.2.3**.
+The native minimum is **2.6.5**. Earlier observations below remain historical,
+not current support claims.
+
+Effect remains **4.1.0**, because both current OpenCode core and plugin pin that
+exact version. Upstream Effect **4.2.1** is not independently substituted.
+The official CLI embeds Bun **1.4.4**, independently of available standalone
+Bun **1.5.0**; replacing that runtime would mean an unsupported host rebuild.
+
+The December 20 local audit of this graph reports **24 upstream findings:
+16 moderate, 8 high, 0 critical**. `npm audit fix --dry-run` proposes **zero
+changes** for the constrained graph. This is not a clean audit and does not
+establish non-exploitability. In particular, a generic `fixAvailable` flag on
+`tar` is not proof that a compatible fix exists inside OpenCode's locked
+dependency ranges. Do not force a host ABI or major dependency override to
+obtain a clean count. Preserve exact reports in
+`.artifacts/environment-upgrade/dependency-audit.json` and
+`audit-fix-proposal.json`. Recheck the final installed graph separately.
+
+Only the reviewed, exact CLI package postinstall is approved in npm 12's
+`allowScripts`; clean deployed Rings installs disable dependency scripts.
+No registry or authentication configuration is changed by the upgrade tools.
+See [upgrades](upgrades.md) for release identity and operational boundaries.
+
+## Retained earlier dependency observations
+
 The candidate pins OpenCode core, plugin, schema, and SDK development packages to **2.4.3**, with Effect **4.1.0**. The native minimum is 2.4.3. The complete ported suite ran with those dependencies on Proteus; its isolated service and terminal checks used the installed OpenCode **2.4.5** executable. The local 2.4.3 service also passed the actual cold-store repair and three original-root recovery admissions. These observations are not a complete 2.4.3 service compatibility matrix or a guarantee for future releases.
 
 The permission adapter also uses an installed OpenCode internal permission-policy export. Its path, ABI, ordered matching, hard-deny behavior, and hooks need revalidation on an upgrade. Do not infer compatibility from the public plugin interface or a later version number alone.

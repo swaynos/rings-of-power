@@ -207,3 +207,248 @@ The installed-dependency native test exposed a separate failure: actual Code Mod
 The four preregistered final model trials and their independent evaluations are complete, but release acceptance is blocked by the failed Wizard trial. Further Wizard remediation and another paid candidate validation require a new explicit direction rather than an automatic retry loop. No live configuration apply is authorized by these failed gates. Proteus cutover and latest-package local activation remain unperformed; a future attempt requires current passing gates and a fresh safe work/configuration window. Local session recovery is separately verified above and is not evidence that the final model-trial limits passed.
 
 Process guarantees do not establish model correctness, a filesystem sandbox, or distributed exactly-once execution. An uncertain native start is not permission to retry. No automatic legacy migration or legacy execution path is present.
+
+## Worldspeaker orchestration regression — December 19, 2026
+
+Scope: verify current behavior against the failure sequence reported for root
+`ses_db88e4825ffeMbV2UiDm82UH0W`, workflow
+`workflow-73b458a70f06525c16d96a00`. Do not resume that council, migrate its
+store, contact its machines, deploy a plugin, or start paid model trials.
+
+### Version provenance
+
+- Source baseline: `d3676f8b5ca3632177e3bf44ada4a3cacf08ecd8`, package
+  **1.1.0**. This change adds regression coverage and this validation record;
+  it does not change production TypeScript.
+- The active WorkBrain plugin is a separate **1.0.0** package at the selected
+  `242b17b5…-d83ca1c-latest/package` release path, not this checkout.
+  Its 17 JavaScript runtime modules have inventory SHA-256
+  `bf946ef3117250d241ca5226c00c5f738678decb98d9a9a6cb742e8c27c854bd`.
+  The observed shared service is OpenCode **2.4.3**. The directory label is not
+  proof of a source commit. Direct engine inspection confirms this installed
+  package lacks the new decision, goal and idle-progress methods.
+- The retained historical projection has no decision or goal extension and
+  records no package/runtime revision. At this inspection it is active at
+  sequence 492, with four objective revisions, four evidence records and no
+  pending human inputs. This is a later snapshot than the original review;
+  it does not establish completion of the implementation. Exact historical
+  runtime bytes remain **unverified**, not inferred from today's install.
+- Inspection used a private SQLite backup of the cold store. The source had
+  no WAL/SHM before or after the backup, and its hash, inode, size and mtime
+  were unchanged. No original workflow transition or configuration write
+  was performed.
+- The isolated candidate archive is
+  `d1167fd184512f1cb5b410b5e8d17e5f38fbf6cf3e9727106ee916560f5f30fa`.
+  All 23 runtime modules match the current compiled source. Its clean npm
+  installation has separate copies of OpenCode core/plugin/schema **2.4.3**
+  and Effect **4.1.0**. The archive predates this validation prose; this
+  record is not retroactively inside it.
+
+Detailed inventories, observed plugin selection, read-only snapshot identity
+and installation receipts are under `.artifacts/worldspeaker-regression/`
+in `provenance.json`, `candidate-clean.json` and `bounded-install.json`.
+
+### Disposition of the historical findings
+
+No new production-code defect was reproduced. The demonstrated gap was the
+absence of a single regression combining these transitions. The new
+`test/worldspeaker.test.ts` and `integration/worldspeaker.test.ts` exercise
+the existing authority, decision, correction, progress and acceptance paths.
+
+| Finding | Disposition and evidence | Limit |
+|---|---|---|
+| Worker reporting fences GM | Already addressed: a reporter becomes read-only while GM remains active and accepts independent results. A deliberately mistaken GM yields, receives an authoritative idle-ownership notice and continues. | Historical participant prose alone does not prove the runtime denied GM. |
+| Narrow authorization stales all audits | Already addressed through the versioned human-decision path: one native authorization completes while GM accepts two unrelated audits; objective, audits and original evidence remain unchanged. A later bounded material correction retains those outcomes with explicit evidence applicability. | Arbitrary free-form confirmations are not automatically parsed as native question receipts. Ash still owns semantic classification and accurate dependency declarations. |
+| Ash takes over implementation | Existing native edit admission rejects an unassigned Ash write. The only successful native repair write belongs to the assigned worker, and tests/user notes remain unchanged. | This is not arbitrary-shell, MCP or filesystem sandboxing. Model compliance on all possible execution routes is not established. |
+| Active council silently stops coordinating | Existing event-driven progress supplies one actionable notice for an unchanged reported outcome; the native fixture demonstrates recovery from the false restriction. Stop, pending human classification and unknown admission remain binding. | This is not a universal liveness guarantee for every model, external failure or undeclared dependency. |
+| Agent switch strands human input | Native Plan input survives with its exact source. GM is fenced pending classification. The next authorized Ash turn classifies that source without another question; existing `goal-handoff` integrations separately exercise automatic active-goal mode handoff. | The combined fixture uses an explicitly identified test-harness wake after mode selection; it does not claim autonomous wakeup without a native goal. |
+| Later implementation bypasses current evidence | Native component work runs the real local regression before and after repair. Final acceptance rejects a passing check made before component acceptance, then succeeds only after a fresh GM check and current plan/change/acceptance reviews. | The local invoice fixture is a structural substitute, not Worldspeaker gameplay or production verification. |
+| The Three do not oversee implementation | All Three inspect actual source for the initial plan and the corrected plan, material change and acceptance: 12 source-backed opportunities, nine current responses at closure. | Actors are scripted; useful independent judgment by paid models remains a separate evaluation. No objection quota or unrelated Wizard change was added. |
+
+The original live installation and historical council remain unchanged.
+Installing current code and explicitly upgrading/recovering an existing council
+are separate, authorized operations; passing this regression performs neither.
+
+### Verification conditions and preserved failed attempts
+
+Use Node **24.22.1**, not the shell's default Node 22. The first full verification
+was terminated by the outer 120-second command budget; it is not a suite pass.
+With a sufficient outer budget, 452 unit tests passed (one platform skip), and
+100 of 101 native integrations passed; the unchanged clean-install integration
+hit its 60-second npm install timeout.
+
+The first separate online installation was explicitly terminated and its empty
+prefix retained. A fresh offline attempt failed `ENOTCACHED` for `extend`.
+These observations did not prove the registry was down: bounded registry ping
+and metadata reads succeeded. A fresh clean installation then succeeded in
+31.7 seconds using `--prefer-offline --fetch-retries=0 --fetch-timeout=10000`.
+These are per-invocation fetch settings, not registry/configuration changes.
+Earlier host-peer-only installed checks are retained separately and are not
+substituted for the later clean dependency graph.
+
+The earlier failures remain in `verify-current.log`,
+`verify-current-extended.log`, `candidate-install.log` and
+`candidate-offline-install.log`. Final verification and clean installed-native
+observations are recorded separately; assertions, test timeouts and prior paid
+acceptance limits are unchanged.
+
+Final `npm run verify` **passes**: build, **452 unit passes with one platform
+skip**, **101 native integration passes**, and package checks. The invocation
+uses Node 24.22.1 and the same bounded npm fetch settings above via
+`npm_config_prefer_offline=true npm_config_fetch_retries=0 npm_config_fetch_timeout=10000`.
+The installed-package integration itself remains unchanged and verifies actual
+native permission rejection across distinct dependency copies. Its archive is
+`7b7ac318b3ec82ab4ed14547e5623ec5ad221b96fc2755aef4f240c48302d731`;
+documentation differs from the earlier candidate, not production runtime.
+Evidence: `verify-final.log`.
+
+The clean `d1167fd1…` installed candidate separately passes **35 targeted native
+integrations**, including the Worldspeaker sequence, decision isolation,
+GM/Wizard routing, genuine permission refusals, Plan/goal handoff and idle
+recovery. Its Worldspeaker scenario closes with one human dialog, two retained
+audits, nine current review responses, one assigned-worker edit, and an actual
+failing baseline followed by passing worker and fresh GM tests. Unassigned Ash
+editing and stale integrated acceptance are both rejected.
+Evidence: `installed-clean-native.log`.
+
+That same clean candidate passes the separate real OpenCode **2.4.3 / Bun
+1.4.4** service smoke (zero model requests) and six HTTP/RPC/real-TUI recovery
+checks (zero provider requests). Evidence: `installed-clean-smoke.log` and
+`installed-clean-recovery.log`. These are actual native runtime observations,
+not a version label on the in-process Node SDK.
+
+The clean installed candidate also passes all **six real terminal Stop cases**:
+active, idle, question dialog, remapped key, nested isolation and council report.
+The nested case preserves an unrelated native worker, and the council report
+renders without a model call. Cleanup confirms the test sessions are inactive.
+Evidence: `installed-clean-stop.log`. A separate source-runtime run also passes
+all six cases in `native-stop-source.log`.
+
+No fresh paid-model trial was authorized or run. Consequently these checks
+establish the exercised runtime guarantees and scripted coordination, not
+universal model compliance, production gameplay, a shell sandbox, or an exact
+historical runtime identity.
+
+## Current-environment upgrade — December 19–20, 2026
+
+The new target is Rings **1.2.0**, OpenCode core/plugin/schema/SDK and development
+CLI **2.6.5**, TypeScript **7.1.2**, Node types **26.6.12**, build Node **26.15.1**
+and npm **12.2.3**. Latest stable targets were read from the configured registry,
+nodejs.org and official GitHub action releases. The source `main` still matches
+upstream `d3676f8`; existing uncommitted Worldspeaker regressions are preserved.
+No commit, push or merge is implied by the source update.
+
+Effect **4.1.0** is an explicit compatibility exception to upstream 4.2.1:
+OpenCode 2.6.5 itself pins 4.1.0. Its official CLI embeds Bun **1.4.4**, not
+standalone latest Bun 1.5.0. No unsupported embedded-runtime or transitive host
+ABI override is used. The current dependency audit remains non-clean: **24
+findings (16 moderate, 8 high, 0 critical)**, with no changes proposed by
+`npm audit fix --dry-run`. See `dependency-review.md`.
+
+The first upgraded full suite passed **452 units (one platform skip)** but
+exposed five integration failures. They were traced to npm 12's map-shaped pack
+output, a self-contained child-process fixture's missing version binding, changed
+native wake authority, and historical native scheduling/timestamp assumptions.
+The tests now label the SDK actually executing them, use the host's built-in
+goal plugin rather than injecting its internal service-dependent definition,
+hold a genuine native turn open while duplicate wake-authorized inputs queue,
+join admitted reviewer families before SDK shutdown, and exercise a real
+post-closure wake even if the host cancels the earlier queued wake first.
+The original message-count, work-count, permission and fresh-acceptance
+assertions remain. Forced stale-busy safety coverage remains in unit and
+stopped-root native tests; native timestamps are never forged to reproduce an
+upstream defect that may now settle sooner.
+
+The subsequent full verification passed **8 deployment-tool tests, 452 units
+with one skip, and all 101 integrations**. Evidence:
+`.artifacts/environment-upgrade/release-1.2.0/verify.log`. That preparation was
+deliberately not accepted as an immutable release: the source-identity guard
+detected ongoing diagnostic improvements and refused packaging. Its logs and
+intent remain retained, not overwritten. The final immutable release must pass
+its own preparation and installed-native gates.
+
+Actual isolated OpenCode **2.6.5** service/Bun smoke passes with zero model
+requests. Six HTTP/RPC/real-TUI recovery checks pass with zero provider requests;
+all six real terminal Stop cases pass, including unrelated-worker isolation
+and model-free council reporting. Source-run evidence is
+`native-smoke-first.log`, `native-recovery-source.log` and
+`native-stop-source.log` under `.artifacts/environment-upgrade/`.
+
+Read-only inventory found **28 stores**: 25 empty stores, two active historical
+councils, one stopped council, and two closed councils. Consistent private
+snapshots pass SQLite quick-check. Source main-file bytes and metadata were
+unchanged by backup. All private copies replay exactly; explicit writer upgrades
+to epoch 2 and additive stopped-council upgrades preserve identities, objective
+revisions, evidence and raw event prefixes. Repeated council upgrade is
+idempotent; closed histories stay closed. Private copies retain unconfirmed
+cancellation obligations rather than fabricating native receipts. This is
+engine/store rehearsal, not proof of live native quiescence or authority to
+upgrade an original store. Evidence: `store-inventory.json` and
+`migration-rehearsal.json`.
+
+The original Worldspeaker projection remains active at sequence 492. Its native
+context confirms later Ash implementation reports and a handoff, but those
+reports do not independently establish present remote source or production
+correctness. One historical cancellation is unconfirmed. The source is not on
+this Mac; no Worldspeaker remote host was contacted and no production behavior
+was claimed. Preserve all four objective revisions: short later corrections
+must not be mistaken for a replacement of the original product requirements.
+
+Operational tooling now separates read-only version/drift checks, immutable
+release preparation, archive/installed-content verification and explicit
+installation into a new prefix. It never edits live configuration, starts paid
+trials, migrates a store or resumes a council automatically. Doctor also reports
+the store writer epoch. CI uses current Node and verified latest action releases;
+Dependabot proposes grouped OpenCode updates rather than permanently ignoring
+them. Local workflow edits are not evidence of a hosted CI run.
+
+Live activation remains a separate gate. The last observed shared service and
+global plugin selection are still **2.4.3 / Rings 1.0.0**. Project selections
+include a mutable SEED checkout and a separate uap-observatory wrapper. Both
+must be reconciled without changing archived backups or unrelated settings.
+At inspection another non-Rings session is running alongside this upgrade.
+Coordinate authorization and safe quiescence before shared-service replacement.
+Paid trials and Worldspeaker resumption remain unperformed.
+
+### Repeated-run compatibility finding and repair
+
+Repeated 2.6.5 runs exposed a real stale native-activity defect after the earlier
+passing suites: an answered/finished reviewer could retain a busy timestamp
+and a `native-execution:*` background record. Acceptance rejected that record
+before attempting the already-supported positive native idle join. A separate
+correction run also hit its unchanged deadline. These failed preparations are
+retained; they are not release acceptance.
+
+The deterministic regression fails before repair with “Native admission or
+background work remains unconfirmed” despite a positive current native join.
+The repair reuses `nativeIdleProof` for execution-only bookkeeping, guarded by
+workflow sequence, exact activity token/session and acceptance lease ownership.
+It runs before integrated/component acceptance and in existing reconciliation.
+Component inspection is restricted to the reporter's subtree. Unknown
+admissions, cancellations, failed/timed-out joins, newer native epochs and
+changed activity records are not cleared. Native timestamps are never rewritten.
+Seven focused tests verify the positive case, five refusal boundaries and
+independence from an unrelated uninspectable actor. Evidence:
+`stale-activity-before-fix.log`, `stale-activity-after-fix.log` and the subsequent
+native-lifecycle checks in `.artifacts/environment-upgrade/`.
+
+The Worldspeaker fixture now waits for actual superseded-writer cancellation
+and reviewer cleanup before exercising the intended next write and stale-proof
+refusal. It does not spend its original bounded call budget repeatedly
+attempting known conflicts. All original work/evidence assertions, the 160-call
+guard and original test deadlines remain. Three consecutive paired native
+Worldspeaker/correction runs pass in about 11 seconds each in
+`joined-boundary-reproductions.json`. These are scripted native regressions,
+not paid-model reliability trials.
+
+The CLI has since been upgraded in all three known nvm prefixes to **2.6.5**,
+with byte-identical executables. Default nvm is **26.15.1**, with npm **12.2.3**.
+A private **5,096,312,832-byte** WAL-aware OpenCode backup passes quick-check
+and has a retained SHA-256. An original-root Stop succeeded for the old Rings
+development council, preserving its identities/objectives/evidence. The old
+Worldspeaker plugin refused Stop because its cold store is behind a persisted
+storage fence; its projection stayed unchanged at sequence 492. Do not delete
+the fence or retry through an unknown outcome. Its verified newer runtime must
+be activated first. Another non-Rings native session still blocks an
+uncoordinated shared-service restart. The old SSH control sockets are absent,
+so current remote Worldspeaker artifacts remain unverified.

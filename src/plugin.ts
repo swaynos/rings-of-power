@@ -24,17 +24,18 @@ import { outcomeEditor } from "./command-outcome.js";
 import { reduceHumanNative, resetStatusScope, statusEligible, stopBoundaryText } from "./human-status.js";
 import { Admissions, actorMode, authority, admissionKey, authorizedActor, busy, nativeIdleProof, confirmedAdmission, currentDispatch, definiteNativeRefusal, intersectNativePolicies, invalidateObserved, nativeEnvelopeText, nativeOutcome, noPending, observe, positiveEnvelopeReceipt, queueNativeNotice, readOnlyPermission, readOnlyTool, recoverIteration, terminalParentReceipt } from "./native-lifecycle.js";
 export { primaryAgent, roleAgents, ringsAgents } from "./roles.js";
-export const compatibility = { minimum: "2.4.3", tested: "2.4.5", reliabilityTested: "2.4.3", effect: "4.1.0" } as const;
+export const compatibility = { minimum: "2.6.5", tested: "2.4.5", reliabilityTested: "2.6.5", previousReliabilityTested: "2.4.3", effect: "4.1.0" } as const;
 export const nativeValidation = (version: string): { note: string; issue?: string } => {
   if (version === compatibility.reliabilityTested) return {
     note: `Local reliability checks passed on OpenCode ${version}: native SDK regressions, actual Bun storage/input receipts, terminal Stop, and watcher-only replacement. Prior full native contract: ${compatibility.tested}. These checks do not establish paid-model release acceptance.`,
   };
+  if (version === compatibility.previousReliabilityTested) return { note: `Historical local reliability checks passed on OpenCode ${version} for the earlier release; current minimum: ${compatibility.minimum}. These checks do not establish current paid-model release acceptance.` };
   if (version === compatibility.tested) return { note: `Prior full native contract verified on OpenCode ${version}; this is not current paid-model release acceptance.` };
   return { note: `No recorded native validation for OpenCode ${version}.`, issue: `OpenCode ${version} has no recorded native validation. Local reliability target: ${compatibility.reliabilityTested}; prior full native contract: ${compatibility.tested}.` };
 };
 export const isSupportedOpenCodeVersion = (version: string) => {
   const match = /^v?2\.(\d+)\.(\d+)(?:\+[^ ]+)?$/.exec(version);
-  return !!match && (Number(match[1]) > 4 || Number(match[1]) === 4 && Number(match[2]) >= 3);
+  return !!match && (Number(match[1]) > 6 || Number(match[1]) === 6 && Number(match[2]) >= 5);
 };
 export const asToolError = <A, R>(effect: Effect.Effect<A, unknown, R>) => effect.pipe(Effect.catchCause(cause => {
   if (Cause.hasInterrupts(cause)) return Effect.interrupt;
@@ -589,6 +590,25 @@ export const buildPlugin = (options: { statePath?: string; reviewWindow?: number
         if (actor.role !== "ash-nazg" && (w.state !== "active" || !!w.cancellations[event.sessionID] || !noPending(w) || actor.assignment && (w.assignments[actor.assignment]?.state === "stale" || w.assignments[actor.assignment]?.revision !== revision(w)))) throw new Error("Managed actor is fenced by workflow lifecycle or pending human classification");
       }
     })));
+    // A terminal native coordinator can retain its historical busy timestamp.
+    // Reuse the bounded positive join; never infer completion from absence or
+    // clear admission/cancellation obligations. Exact record/sequence checks
+    // prevent an older observation from deleting a newer native execution.
+    const reconcileExecutionActivity = (id: string, owned = () => true, onlySessions?: ReadonlySet<string>) => Effect.gen(function* () {
+      for (const [key, activity] of Object.entries(store.get(id)!.background)) {
+        if (!owned()) return;
+        if (!activity.kind.startsWith("native-execution:")) continue;
+        if (onlySessions && !onlySessions.has(activity.sessionID)) continue;
+        const snapshot = store.get(id)!;
+        if (snapshot.background[key]?.kind !== activity.kind || snapshot.background[key]?.sessionID !== activity.sessionID) continue;
+        const sid = Session.ID.make(activity.sessionID);
+        const idle = yield* nativeIdleProof(() => ctx.session.get({ sessionID: sid }), () => ctx.session.wait({ sessionID: sid }), DateTime.toEpochMillis);
+        if (idle) yield* changeWhen(id, `idle-reconcile:${key}:${randomUUID()}`, state => {
+          if (!owned() || state.sequence !== snapshot.sequence || state.background[key]?.kind !== activity.kind || state.background[key]?.sessionID !== activity.sessionID) return false;
+          delete state.background[key]; return true;
+        });
+      }
+    });
     const quiescent = (w: Workflow, assignment: string) => Effect.gen(function* () {
       const t = w.assignments[assignment]; if (!t) throw new Error("Assignment missing");
       const actors = new Set([t.actor]);
@@ -731,6 +751,14 @@ export const buildPlugin = (options: { statePath?: string; reviewWindow?: number
       editor.add({ name: "evidence", description: "Record an observed check. This is evidence reported by an actor, not independent acceptance.", input: toolInput(Schema.Struct({ artifact: text.annotate({ description: "Source path or description of the checked artifact." }), identity: artifactKey, method: text, result: Schema.Literals(["pass", "fail", "unverified"]), behavior: text, limits: Schema.String, claims: goalClaimsInput })), options: { namespace: "rings", codemode: true, pinned: true }, execute: (i, c) => asToolError(Effect.gen(function* () { const w = yield* current(c.sessionID); const next = yield* sync(() => engine.evidence(w.id, c.sessionID, op(c), { ...i, claims: i.claims ? i.claims.map(x => ({ ...x, resolves: x.resolves ? [...x.resolves] : undefined })) : undefined })); return { content: JSON.stringify({ evidenceID: `evidence-${stable(op(c))}`, workflow: next.id }) }; })) });
       editor.add({ name: "result", description: "Report an assigned outcome with current passing evidence IDs for acceptance. Preserve baseline failure IDs in report text, not in the acceptance evidence selection. This does not accept the outcome.", input: toolInput(Schema.Struct({ assignment: text, report: text, evidence: strings })), options: { namespace: "rings", codemode: true, pinned: true }, execute: (i, c) => asToolError(Effect.gen(function* () { const w = yield* current(c.sessionID); return yield* after(yield* sync(() => engine.result(w.id, c.sessionID, op(c), i.assignment, i.report, [...i.evidence])), c); })) });
       editor.add({ name: "accept_assignment", description: "Accept an owned reported assignment only after native reporter/descendant quiescence and passing current evidence.", input: toolInput(Schema.Struct({ assignment: text })), options: { namespace: "rings", codemode: true, pinned: true }, execute: (i, c) => asToolError(Effect.gen(function* () {
+        const initial = yield* current(c.sessionID);
+        const initialTask = initial.assignments[i.assignment];
+        if (!initialTask) throw new Error("Assignment missing");
+        const initialActors = new Set([initialTask.actor]);
+        for (let size = -1; size !== initialActors.size;) { size = initialActors.size; for (const a of Object.values(initial.actors)) if (initialActors.has(a.parent)) initialActors.add(a.id); }
+        const initialSessions = new Set([...Object.values(initial.actors).filter(a => initialActors.has(a.id)).flatMap(a => a.sessionID ? [a.sessionID] : []),
+          ...Object.values(initial.dispatches).filter(d => initialActors.has(d.actor)).flatMap(d => [...(d.observedSessions ?? []), ...(d.sessionID ? [d.sessionID] : [])])]);
+        yield* reconcileExecutionActivity(initial.id, () => true, initialSessions);
         const w = yield* current(c.sessionID); const task = w.assignments[i.assignment];
         if (!task) throw new Error("Assignment missing");
         const ownedActors = new Set([task.actor]);
@@ -757,6 +785,7 @@ export const buildPlugin = (options: { statePath?: string; reviewWindow?: number
         yield* drain(initial.id);
         let accepted: Workflow | undefined;
         yield* admissions.run(initial.id, owned => Effect.gen(function* () {
+        yield* reconcileExecutionActivity(initial.id, owned);
         const w = store.get(initial.id)!; const sequence = w.sequence;
         if (Object.keys(w.background).length) throw new Error("Native admission or background work remains unconfirmed");
         for (const actor of Object.values(w.actors)) {
@@ -809,12 +838,16 @@ export const buildPlugin = (options: { statePath?: string; reviewWindow?: number
       const issues: string[] = []; const agents = (yield* ctx.agent.list({ location: ctx.location })).data;
       const validation = nativeValidation(ctx.app.version);
       if (validation.issue) issues.push(validation.issue);
+      if (store.writerEpoch() !== 2) issues.push("Store writer epoch upgrade required after every council is stopped/closed, native effects are reconciled, and the old plugin scope is finalized. No automatic migration is performed.");
       try { store.assertResources(); } catch (error) { issues.push(String(error)); }
       let storage: ReturnType<Store["resources"]> | { blocked: boolean; reason: string };
       try { storage = store.resources(); } catch (error) { storage = { blocked: true, reason: String(error) }; issues.push(String(error)); }
       try {
-        const active = store.list().filter(w => w.state === "active");
+        const stored = store.list();
+        const active = stored.filter(w => w.state === "active");
         if (active.length && storage?.blocked) issues.push(`Resource-clear requires Stop for: ${active.map(w => `${w.id} (owning root ${w.root})`).join(", ")}`);
+        const upgrades = stored.filter(w => w.state !== "closed" && (!w.coordination || !w.goal));
+        if (upgrades.length) issues.push(`Existing council contracts require explicit stopped upgrade: ${upgrades.map(w => w.id).join(", ")}`);
       } catch { issues.push("Cannot enumerate all resource-clear blockers; preserve the store and inspect its indexed records."); }
       const native = (yield* ctx.tool.list()).find(t => t.id === "subagent");
       if (!native || typeof native.execute !== "function") issues.push("Native subagent executor shape is unavailable/unsupported");
@@ -836,7 +869,7 @@ export const buildPlugin = (options: { statePath?: string; reviewWindow?: number
       if (scheduler.lastError) issues.push(`Scheduler: ${scheduler.lastError}`);
       if (w?.rootStatus?.problem) issues.push(`Read-only status receipt: ${w.rootStatus.problem}`);
       if (w) for (const d of Object.values(w.dispatches)) if (["uncertain", "failed", "pending"].includes(d.state)) issues.push(`${d.id}: ${d.state} ${d.error ?? ""}`);
-      return `## Rings Doctor: ${issues.length ? "ISSUES" : "OK"}\nRelease: ${RELEASE}\nSchema: ${SCHEMA} (current only); decisions contract: ${w?.coordination?.version ?? "upgrade-required/not-started"}\nOpenCode: ${ctx.app.version}\nNative validation: ${validation.note}\nLoaded package: ${import.meta.url}\nStorage: ${JSON.stringify(storage ?? { scope: "memory" })}\nStore: ${path}\nGoal status: ${w ? JSON.stringify(goalSummary(w)) : "not started"}\nWorkflow: ${w?.id ?? (workflowUnavailable ? "unavailable; indexed record invalid" : "not started")}\nScheduler last successful tick: ${scheduler.lastSuccessfulTick || "not yet"}; failures: ${scheduler.failures}\n${issues.map(i => "- " + i).join("\n")}\nConfiguration checks do not prove model judgment or runtime depth.`;
+      return `## Rings Doctor: ${issues.length ? "ISSUES" : "OK"}\nRelease: ${RELEASE}\nSchema: ${SCHEMA} (current only); decisions contract: ${w?.coordination?.version ?? "upgrade-required/not-started"}\nStore writer epoch: ${store.writerEpoch()}\nOpenCode: ${ctx.app.version}\nNative validation: ${validation.note}\nLoaded package: ${import.meta.url}\nStorage: ${JSON.stringify(storage ?? { scope: "memory" })}\nStore: ${path}\nGoal status: ${w ? JSON.stringify(goalSummary(w)) : "not started"}\nWorkflow: ${w?.id ?? (workflowUnavailable ? "unavailable; indexed record invalid" : "not started")}\nScheduler last successful tick: ${scheduler.lastSuccessfulTick || "not yet"}; failures: ${scheduler.failures}\n${issues.map(i => "- " + i).join("\n")}\nConfiguration checks do not prove model judgment or runtime depth.`;
     });
     yield* ctx.rpc.register(Council, {
       council: input => Effect.gen(function* () {
@@ -1103,11 +1136,7 @@ export const buildPlugin = (options: { statePath?: string; reviewWindow?: number
             repairNotifications(w.id);
             if (w.state === "active" && (Object.values(w.reviews).some(r => r.state === "pending" && r.due <= Date.now()) || Object.values(w.concerns).some(c => !c.acknowledged && (c.notificationDue !== undefined && c.notificationDue <= Date.now() || c.responseDue !== undefined && c.responseDue <= Date.now())))) yield* sync(() => engine.expire(w.id));
             // Closed workflows may still have a durable cancellation obligation.
-            for (const [key, activity] of Object.entries(w.background)) if (activity.kind.startsWith("native-execution:")) {
-              const snapshot = store.get(w.id)!;
-              const native = yield* ctx.session.get({ sessionID: Session.ID.make(activity.sessionID) });
-               if (!busy(native, DateTime.toEpochMillis)) yield* changeWhen(w.id, `idle-reconcile:${key}:${randomUUID()}`, state => { if (state.sequence !== snapshot.sequence || state.background[key]?.kind !== activity.kind) return false; delete state.background[key]; return true; });
-            }
+             yield* reconcileExecutionActivity(w.id);
             if (w.state === "active" && noPending(w)) for (const task of Object.values(store.get(w.id)!.assignments)) {
               if (task.state !== "running") continue;
               const snapshot = store.get(w.id)!; const actor = snapshot.actors[task.actor]!;

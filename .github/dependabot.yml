@@ -12,9 +12,13 @@ updates:
     schedule:
       interval: weekly
     open-pull-requests-limit: 5
+    groups:
+      opencode-runtime:
+        patterns:
+          - "@opencode/*"
     ignore:
-      # Pinned host contract; see docs/dependency-review.md before upgrading
-      - dependency-name: "@opencode/*"
+      # OpenCode owns this exact runtime ABI. Revisit with its dependency set,
+      # not independently; upgrade:check reports the documented exception.
       - dependency-name: "effect"
     commit-message:
       prefix: chore

@@ -3,7 +3,6 @@ import assert from "node:assert/strict";
 import { join } from "node:path";
 import { Deferred, Effect, type Scope } from "effect";
 import { Plugin } from "@opencode/plugin/effect";
-import { Plugin as NativeGoalPlugin } from "@opencode/core/plugin/goal";
 import { Session } from "@opencode/schema/session";
 import { Goal as NativeGoal } from "@opencode/schema/goal";
 import { Location } from "@opencode/schema/location";
@@ -30,7 +29,7 @@ test("accepted plan written after council startup survives native compaction and
     }
     if (body.model === "rings-game-master") gmSawPlan ||= JSON.stringify(body).includes(fullPlan);
     return response(requests);
-  }, { plugins: [NativeGoalPlugin, lossy] });
+  }, { plugins: [lossy] });
   const store = new Store(join(f.root, "council.sqlite"));
   let rootID!: string, oldID!: string;
   try {

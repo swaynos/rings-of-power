@@ -5,7 +5,7 @@ import { assertCoordination, type Coordination, type DecisionRef } from "./decis
 
 /** The only supported coordination contract. There are no legacy decoders. */
 export const SCHEMA = 1 as const;
-export const RELEASE = "1.1.0";
+export const RELEASE = "1.2.0";
 /** Store writer epoch is independent of immutable historical workflow schemas. */
 export const STORE_SCHEMA = 2 as const;
 export const perspectives = ["nenya", "vilya", "narya"] as const;

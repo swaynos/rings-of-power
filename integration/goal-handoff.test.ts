@@ -4,7 +4,6 @@ import { join } from "node:path";
 import { Deferred, Effect, type Scope } from "effect";
 import type { SessionMessage } from "@opencode/schema/session-message";
 import { Goal as NativeGoal } from "@opencode/schema/goal";
-import { Plugin as NativeGoalPlugin } from "@opencode/core/plugin/goal";
 import { Location } from "@opencode/schema/location";
 import { AbsolutePath } from "@opencode/schema/schema";
 import { Store } from "../src/store.js";
@@ -28,7 +27,7 @@ test("native authorized goal after a closed planning council binds one linked de
       Effect.runSync(Deferred.succeed(entered, undefined));
     }
     return response(n, { text: body.messages?.some((m: any) => JSON.stringify(m).includes("Stop acting as the assistant")) ? '{"verdict":"paused","reason":"Controlled test cleanup"}' : "Controlled native observation; no artifact claim." });
-  }, { plugins: [NativeGoalPlugin] });
+  });
   const store = new Store(join(f.root, "council.sqlite"));
   try { await Effect.runPromise(Effect.scoped(Effect.gen(function* (): Effect.fn.Return<void, unknown, Scope.Scope> {
     const host = yield* f.host;
@@ -104,7 +103,7 @@ for (const scenario of ["quoted-only", "synthetic-only", "plan-mode", "stopped",
         Effect.runSync(Deferred.succeed(entered, undefined));
       }
       return response(n, { text: body.messages?.some((m: any) => JSON.stringify(m).includes("Stop acting as the assistant")) ? '{"verdict":"paused","reason":"Controlled fence fixture"}' : "Controlled fixture turn; no product observation." });
-    }, { plugins: [NativeGoalPlugin] });
+    });
     const store = new Store(join(f.root, "council.sqlite"));
     try { await Effect.runPromise(Effect.scoped(Effect.gen(function* (): Effect.fn.Return<void, unknown, Scope.Scope> {
       const host = yield* f.host;
@@ -175,7 +174,7 @@ test("one native Plan-to-execution switch continues the retained active delivery
       if (store.list().length === 2) Effect.runSync(Deferred.succeed(done, undefined));
     }
     return response(calls);
-  }, { plugins: [NativeGoalPlugin] });
+  });
   store = new Store(join(f.root, "council.sqlite"));
   try { await Effect.runPromise(Effect.scoped(Effect.gen(function* (): Effect.fn.Return<void, unknown, Scope.Scope> {
     const host = yield* f.host;

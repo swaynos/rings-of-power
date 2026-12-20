@@ -21,6 +21,11 @@ not to manufacture arguments or reward obstruction.
 
 > **Status:** Goal-preserving recovery candidate under validation. Source, installed-package, real-model and local deployment evidence are separate gates. See [goal recovery](docs/goal-recovery.md) and the validation records; historical trial failures remain retained.
 
+**Current integration target:** Rings 1.2.0 / OpenCode 2.6.5, with Node 26.15.1
+for development. See [releases and upgrades](docs/upgrades.md) for immutable
+installation, explicit historical migration, recovery and version-drift checks.
+The source version does not establish what a running service has loaded.
+
 ## The cast of Middle-earth
 
 **The Three preserve, the Seven own outcomes, the Nine execute assignments, Wizards break deadlocks, and the Game Master pulls it all together.**

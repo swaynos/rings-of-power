@@ -1,6 +1,6 @@
 {
   "name": "rings-of-power",
-  "version": "1.1.0",
+  "version": "1.2.0",
   "private": true,
   "type": "module",
   "description": "One Ash-nazg identity and a persistent Game Master council for OpenCode V2",
@@ -16,15 +16,28 @@
     "examples/opencode.jsonc",
     "examples/coordination.jsonc",
     "examples/scenarios",
+    "scripts/deployment.mjs",
+    "scripts/environment.mjs",
+    "scripts/release.mjs",
     "docs",
     "README.md"
   ],
   "engines": {
-    "node": ">=24"
+    "node": ">=26.4"
+  },
+  "packageManager": "npm@12.2.3",
+  "allowScripts": {
+    "@opencode/cli@2.6.5": true
   },
   "scripts": {
     "build": "tsc -p tsconfig.json",
     "check": "tsc -p tsconfig.json --noEmit",
+    "doctor": "node scripts/environment.mjs",
+    "upgrade:check": "node scripts/environment.mjs --latest",
+    "release:prepare": "node scripts/release.mjs prepare",
+    "release:verify": "node scripts/release.mjs verify",
+    "release:install": "node scripts/release.mjs install",
+    "test:deployment": "node --test scripts/deployment.test.mjs",
     "test:unit:built": "node --test dist/test/*.test.js",
     "test:integration:built": "node --test --test-concurrency=1 dist/integration/*.test.js",
     "test:shared-smoke:built": "node dist/integration/shared-smoke.js",
@@ -33,22 +46,23 @@
     "test:shared-smoke": "npm run build && npm run test:shared-smoke:built",
     "test:native-stop": "npm run build && python3 integration/native-stop.py",
     "test:native-recovery": "npm run build && python3 integration/native-recovery.py",
-    "verify": "npm run build && npm run test:unit:built && npm run test:integration:built && npm run pack:check",
+    "verify": "npm run build && npm run test:deployment && npm run test:unit:built && npm run test:integration:built && npm run pack:check",
     "pack:check": "npm pack --dry-run"
   },
   "peerDependencies": {
-    "@opencode/plugin": "2.4.3",
-    "@opencode/schema": "2.4.3",
+    "@opencode/plugin": "2.6.5",
+    "@opencode/schema": "2.6.5",
     "effect": "4.1.0",
-    "@opencode/core": "2.4.3"
+    "@opencode/core": "2.6.5"
   },
   "devDependencies": {
-    "@opencode/plugin": "2.4.3",
-    "@opencode/schema": "2.4.3",
-    "@opencode/sdk": "2.4.3",
-    "@types/node": "24.10.1",
+    "@opencode/cli": "2.6.5",
+    "@opencode/plugin": "2.6.5",
+    "@opencode/schema": "2.6.5",
+    "@opencode/sdk": "2.6.5",
+    "@types/node": "26.6.12",
     "effect": "4.1.0",
-    "typescript": "5.9.3",
-    "@opencode/core": "2.4.3"
+    "typescript": "7.1.2",
+    "@opencode/core": "2.6.5"
   }
 }

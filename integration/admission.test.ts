@@ -17,6 +17,7 @@ for (const lostReceipt of [false, true]) {
   test(`native synthetic stable ID executes once after ${lostReceipt ? "accepted delivery loses sender receipt" : "duplicate pending submission"}`, { timeout: 30000 }, async () => {
     let send!: (id: SessionMessage.ID, resume: boolean) => Effect.Effect<unknown, unknown>;
     let targetID!: Session.ID; let requests = 0; let taskExecutions = 0; let contexts = 0;
+    const busy = Deferred.makeUnsafe<void>(), release = Deferred.makeUnsafe<void>();
     const key = "admission-task-stable";
     const probe = Plugin.define({ id: `admission-synthetic-${lostReceipt}`, effect: ctx => Effect.gen(function* () {
       send = (id, resume) => ctx.session.synthetic({ sessionID: targetID, id, text: key, metadata: { admissionContract: true }, delivery: "queue", resume });
@@ -27,6 +28,10 @@ for (const lostReceipt of [false, true]) {
     }) });
     const f = await fixture(async body => {
       requests++;
+      if (!lostReceipt && requests === 1) {
+        Effect.runSync(Deferred.succeed(busy, undefined));
+        await Effect.runPromise(Deferred.await(release));
+      }
       if (!JSON.stringify(body.input).includes(key)) return response(requests);
       // Every newly admitted model turn attempts work. No ID seen-set in the
       // model or tool can hide a duplicate native delivery/execution.
@@ -39,7 +44,8 @@ for (const lostReceipt of [false, true]) {
       const root = yield* host.session.create({ agent: ownerAgent, model: roleModel("ash-nazg"), location: Location.Ref.make({ directory: AbsolutePath.make(f.directory) }) });
       targetID = root.id;
       yield* host.session.prompt({ sessionID: root.id, text: "Initialize the inspection plugin without work." });
-      yield* host.session.wait({ sessionID: root.id }).pipe(Effect.timeout("5 seconds"));
+      if (lostReceipt) yield* host.session.wait({ sessionID: root.id }).pipe(Effect.timeout("5 seconds"));
+      else yield* Deferred.await(busy).pipe(Effect.timeout("5 seconds"));
       assert.equal(typeof send, "function", "real plugin context initialized");
       const stableID = SessionMessage.ID.create(); const differentID = SessionMessage.ID.create();
       if (lostReceipt) {
@@ -47,8 +53,15 @@ for (const lostReceipt of [false, true]) {
         assert.equal(lost._tag, "Failure");
         yield* host.session.wait({ sessionID: root.id }).pipe(Effect.timeout("5 seconds"));
         assert.equal(taskExecutions, 1, "first submission was actually executed before retry");
-      } else yield* send(stableID, false);
+      } else yield* send(stableID, true);
       yield* send(stableID, true);
+      if (!lostReceipt) {
+        // Both submissions are genuinely pending behind a held native turn.
+        // 2.6.5 retains wake authority from FIRST admission; changing a prior
+        // resume:false receipt is no longer an implicit resume operation.
+        assert.equal(taskExecutions, 0, "pending duplicate must not execute through the native gate");
+        yield* Deferred.succeed(release, undefined);
+      }
       yield* host.session.wait({ sessionID: root.id }).pipe(Effect.timeout("5 seconds"));
       assert.equal(taskExecutions, 1, "same native ID must not execute work twice");
       let messages = yield* ctxMessages();
@@ -62,7 +75,7 @@ for (const lostReceipt of [false, true]) {
       assert.ok(contexts >= 4, `context hook must run for each model step, saw ${contexts}`);
       console.log(JSON.stringify({ contract: "native-synthetic-admission", lostReceipt, stableID, differentID, nativeMessages: 2, taskExecutions, requests, contexts }));
       function ctxMessages() { return host.session.context({ sessionID: root.id }); }
-    })));
+    }).pipe(Effect.ensuring(Deferred.succeed(release, undefined)))));
   });
 }
 
@@ -160,6 +173,8 @@ async function durableAdmissionPhase(input: {
 }) {
   const assert: typeof import("node:assert/strict") = (await import("node:assert/strict")).default;
   const { join } = await import("node:path");
+  const { readFile } = await import("node:fs/promises");
+  const sdkVersion: string = JSON.parse(await readFile(join(process.cwd(), "node_modules/@opencode/sdk/package.json"), "utf8")).version;
   const { Effect, Schema } = await import("effect");
   const { OpenCode } = await import("@opencode/sdk/effect");
   const { Plugin, Agent, Model, Provider } = await import("@opencode/plugin/effect");
@@ -173,7 +188,7 @@ async function durableAdmissionPhase(input: {
   const model = { providerID: Provider.ID.make("fixture"), id: Model.ID.make("fixture") };
   const stableID = SessionMessage.ID.make(input.stableID);
   const hostEffect = OpenCode.create<never>({
-    app: { version: "2.4.3" }, database: { path: join(input.root, "durable-native.db") },
+    app: { version: sdkVersion }, database: { path: join(input.root, "durable-native.db") },
     config: { directory: input.config, project: false, claude: false, content: JSON.stringify({
       providers: { fixture: { package: "@opencode/ai/providers/openai-compatible/responses", settings: { baseURL: "http://fixture.invalid/v1", apiKey: "local-fixture", transport: "http" }, models: { fixture: { capabilities: { tools: true } } } } },
       agents: { "ash-nazg": { mode: "primary", model: "fixture/fixture", permissions: [{ action: "*", resource: "*", effect: "allow" }] } },

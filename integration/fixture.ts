@@ -1,4 +1,4 @@
-import { cp, mkdtemp, mkdir, realpath, writeFile } from "node:fs/promises";
+import { cp, mkdtemp, mkdir, readFile, realpath, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import assert from "node:assert/strict";
@@ -19,6 +19,9 @@ export const checks = 'import test from "node:test"; import assert from "node:as
 export const model = { providerID: Provider.ID.make("fixture"), id: Model.ID.make("fixture") };
 export const roleModel = (agent: string) => ({ providerID: Provider.ID.make("fixture"), id: Model.ID.make(agent) });
 export const ownerAgent = Agent.ID.make("ash-nazg");
+// Label embedded evidence with the SDK actually executing it, not the old
+// deployment's version. Native CLI/service checks remain separate.
+export const sdkVersion: string = JSON.parse(await readFile(join(process.cwd(), "node_modules/@opencode/sdk/package.json"), "utf8")).version;
 
 export function response(index: number, output?: ToolCall | TurnOutput) {
   if (output === undefined) return fixtureTurnResponse(index);
@@ -51,7 +54,7 @@ export async function fixture(fetch: (body: any, request: Request) => Promise<Re
   await writeFile(join(directory, "user-notes.txt"), "Keep this user work.\n");
   const modelIds = ["fixture", "ash-nazg", "build", "general", ...roleAgents];
   const host = OpenCode.create<never>({
-    app: { version: "2.4.3" }, database: { path: join(root, "opencode.db") },
+    app: { version: sdkVersion }, database: { path: join(root, "opencode.db") },
     config: { directory: config, project: false, claude: false, content: JSON.stringify({
       experimental: { subagent_depth: options.subagentDepth ?? 3 },
       providers: { fixture: {

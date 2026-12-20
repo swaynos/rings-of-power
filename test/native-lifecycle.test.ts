@@ -39,7 +39,7 @@ function harness(options: { reviewWindow?: number; virtualClock?: boolean } = {}
   sessions.ses_duplicate = { ...sessions.ses_child, id: "ses_duplicate" };
   const sequences = new Map<string, number>();
   const context: any = {
-    app: { version: "2.4.5" }, location: { directory: "/fixture", project: { canonical: "/fixture" } }, options: {},
+    app: { version: "2.6.5" }, location: { directory: "/fixture", project: { canonical: "/fixture" } }, options: {},
     agent: { transform: () => Effect.void, get: () => Effect.succeed({ data: { model: { providerID: "fixture", id: "fixture" }, permissions: [] } }), list: () => Effect.succeed({ data: [] }) },
     rpc: { register: () => Effect.void }, event: { subscribe: () => io.events.pipe(Stream.map(event => {
       if (event.durable) return event;
@@ -71,6 +71,26 @@ function harness(options: { reviewWindow?: number; virtualClock?: boolean } = {}
   };
   return { store, engine, id: w.id, d, tools, hooks, calls, sessions, histories, io, context, caller, invoke, command, run };
 }
+
+test("unscoped Doctor detects old writer and missing council contracts without upgrading or resuming", async () => {
+  const f = harness();
+  f.engine.stop(f.id, "private-historical-stop");
+  f.store.change(f.id, "private-historical-contract", w => { delete w!.coordination; delete w!.goal; return w!; });
+  f.store.db.prepare("UPDATE contract SET version=1").run();
+  let rpc: any;
+  f.context.rpc.register = (_definition: unknown, methods: unknown) => Effect.sync(() => { rpc = methods; });
+  await f.run(() => Effect.gen(function* () {
+    const before = f.store.get(f.id)!;
+    const report = yield* rpc.doctor({});
+    assert.match(report.text, /Store writer epoch: 1/);
+    assert.match(report.text, /Existing council contracts require explicit stopped upgrade/);
+    assert.ok(report.text.includes(f.id));
+    assert.deepEqual(f.store.get(f.id), before);
+    assert.equal(f.store.writerEpoch(), 1);
+    assert.equal(f.calls.creates, 0);
+    assert.equal(f.calls.synthetic, 0);
+  }));
+});
 
 test("missing model is an actionable pre-admission failure, not empty success; repair continues the same pending dispatch", async () => {
   const f = harness(); let configured = false;
@@ -475,6 +495,86 @@ test("closed workflows still retry orphan cancellation without waking a model", 
     assert.equal(f.store.get(f.id)!.state, "closed");
     assert.equal(f.calls.synthetic, 0); assert.equal(f.calls.creates, 0);
     assert.ok(attempts >= 2);
+  }));
+});
+
+for (const blocker of ["none", "join-timeout", "join-error", "newer-execution", "changed-record", "native-admission"] as const)
+test(`integrated acceptance reconciles stale native activity only with positive current idle proof: ${blocker}`, async () => {
+  const f = harness();
+  f.engine.bind(f.id, f.d.id, "ses_child"); f.engine.transitionDispatch(f.id, f.d.id, "started");
+  f.engine.plan(f.id, "ses_child", "quiescent-plan", "plan", "plan-v1", "Review the bounded artifact");
+  for (const d of Object.values(f.store.get(f.id)!.dispatches).filter(d => d.actor !== "gm")) {
+    const sid = `ses_${d.actor}`;
+    f.sessions[sid] = { id: sid, agent: `rings-${d.actor}`, location: { directory: "/fixture" }, metadata: {}, time: {} };
+    f.engine.bind(f.id, d.id, sid); f.engine.transitionDispatch(f.id, d.id, "started");
+  }
+  for (const r of Object.values(f.store.get(f.id)!.reviews)) f.engine.reviewResult(f.id, `ses_${r.perspective}`, `answer:${r.id}`, r.id, "Inspected current source");
+  f.engine.plan(f.id, "ses_child", "quiescent-acceptance", "acceptance", "artifact-v1", "Inspect integrated behavior");
+  for (const r of Object.values(f.store.get(f.id)!.reviews).filter(r => r.milestone === "acceptance")) f.engine.reviewResult(f.id, `ses_${r.perspective}`, `answer:${r.id}`, r.id, "Current behavior checked");
+  f.engine.evidence(f.id, "ses_child", "quiescent-evidence", { artifact: "artifact", identity: "artifact-v1", method: "Current behavioral check", result: "pass", behavior: "Verified", limits: "Deterministic fixture" });
+  const key = "execution:ses_narya";
+  f.store.change(f.id, "private-stale-native-record", w => {
+    w!.background[key] = { sessionID: "ses_narya", kind: "native-execution:evt_old" };
+    if (blocker === "native-admission") w!.background["admission:unconfirmed"] = { sessionID: "ses_narya", kind: "native-admission:unknown" };
+    return w!;
+  });
+  f.sessions.ses_narya.time = { busy: DateTime.makeUnsafe(200), idle: DateTime.makeUnsafe(100) };
+  let joins = 0;
+  f.io.wait = () => Effect.suspend(() => {
+    joins++;
+    if (blocker === "join-timeout") return Effect.never;
+    if (blocker === "join-error") return Effect.fail(new Error("Native wait unavailable"));
+    if (blocker === "newer-execution") f.sessions.ses_narya.time.busy = DateTime.makeUnsafe(300);
+    if (blocker === "changed-record") f.store.change(f.id, "private-new-native-record", w => { w!.background[key]!.kind = "native-execution:evt_new"; return w!; });
+    return Effect.void;
+  });
+  await f.run(() => Effect.gen(function* () {
+    const result = yield* f.tools.accept.execute({ artifact: "artifact-v1", evidence: Object.keys(f.store.get(f.id)!.evidence), summary: "Current integrated observation" },
+      { ...f.caller, sessionID: "ses_child", agent: "rings-game-master" }).pipe(Effect.exit);
+    const observed = f.store.get(f.id)!;
+    if (blocker === "none") {
+      assert.ok(Exit.isSuccess(result), `Positive current native join must release only the stale activity: ${String(result)}`);
+      assert.equal(observed.state, "closed"); assert.equal(observed.background[key], undefined);
+      assert.ok(joins > 0); assert.equal(DateTime.toEpochMillis(f.sessions.ses_narya.time.idle), 100, "Native timestamps must not be forged");
+    } else {
+      assert.ok(Exit.isFailure(result)); assert.equal(observed.state, "active");
+      if (blocker !== "native-admission") assert.ok(observed.background[key], "Unproven or newer activity must remain fenced");
+      else assert.ok(observed.background["admission:unconfirmed"], "A positive join never clears an unknown admission");
+    }
+    assert.equal(f.calls.creates, 0);
+  }));
+});
+
+test("component acceptance reconciles only its reporter, not an unrelated uninspectable native actor", async () => {
+  const f = harness();
+  f.engine.bind(f.id, f.d.id, "ses_child"); f.engine.transitionDispatch(f.id, f.d.id, "started");
+  f.engine.plan(f.id, "ses_child", "scoped-component-plan", "plan", "component-plan", "Inspect the bounded component");
+  for (const d of Object.values(f.store.get(f.id)!.dispatches).filter(d => d.actor !== "gm")) {
+    const sid = `ses_${d.actor}`;
+    f.sessions[sid] = { id: sid, agent: `rings-${d.actor}`, location: { directory: "/fixture" }, metadata: {}, time: {} };
+    f.engine.bind(f.id, d.id, sid); f.engine.transitionDispatch(f.id, d.id, "started");
+  }
+  f.engine.assign(f.id, "ses_child", "scoped-component", { role: "worker", objective: "Read-only component", boundaries: "No writes", acceptance: "Passing observation", dependencies: [], writes: [] });
+  const task = Object.values(f.store.get(f.id)!.assignments)[0]!;
+  const dispatch = Object.values(f.store.get(f.id)!.dispatches).find(d => d.actor === task.actor)!;
+  f.engine.bind(f.id, dispatch.id, "ses_duplicate"); f.engine.transitionDispatch(f.id, dispatch.id, "started");
+  f.sessions.ses_duplicate = { ...f.sessions.ses_duplicate, agent: "rings-worker", parentID: "ses_child", time: { busy: DateTime.makeUnsafe(200), idle: DateTime.makeUnsafe(100) } };
+  f.engine.evidence(f.id, "ses_duplicate", "component-proof", { artifact: "component", identity: "component-v1", method: "Native observation", result: "pass", behavior: "Verified", limits: "Component only" });
+  f.engine.result(f.id, "ses_duplicate", "component-result", task.id, "Observed", Object.keys(f.store.get(f.id)!.evidence));
+  f.store.change(f.id, "private-unrelated-native-activity", w => {
+    w!.background["execution:ses_duplicate"] = { sessionID: "ses_duplicate", kind: "native-execution:evt_component" };
+    w!.background["execution:ses_unrelated"] = { sessionID: "ses_unrelated", kind: "native-execution:evt_unrelated" };
+    return w!;
+  });
+  f.context.session.get = (i: any) => i.sessionID === "ses_unrelated" ? Effect.fail(new Error("Unrelated actor unavailable")) : Effect.sync(() => f.sessions[i.sessionID]);
+  f.io.wait = () => Effect.void;
+  await f.run(() => Effect.gen(function* () {
+    yield* f.tools.accept_assignment.execute({ assignment: task.id }, { ...f.caller, sessionID: "ses_child", agent: "rings-game-master" });
+    const observed = f.store.get(f.id)!;
+    assert.equal(observed.assignments[task.id]!.state, "accepted");
+    assert.equal(observed.background["execution:ses_duplicate"], undefined);
+    assert.ok(observed.background["execution:ses_unrelated"], "Unrelated uncertainty is preserved without fencing this component");
+    assert.equal(f.calls.creates, 0);
   }));
 });
 

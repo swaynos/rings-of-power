@@ -19,20 +19,24 @@ import { SCHEMA } from "../src/schema.js";
 import { fixtureResponse, fixtureTurnResponse } from "./responses.js";
 
 const execute = promisify(execFile);
+const sdkVersion: string = JSON.parse(await readFile(join(process.cwd(), "node_modules/@opencode/sdk/package.json"), "utf8")).version;
 test("installed package loads and classifies a real native permission rejection across dependency graphs", { timeout: 110000 }, async () => {
   const root = await mkdtemp(join(await realpath(tmpdir()), "opencode-rings-package-"));
   const packed = await execute("npm", ["pack", "--json", "--pack-destination", root], { cwd: process.cwd(), timeout: 30000 });
-  const info = JSON.parse(packed.stdout)[0];
+  const packedJSON = JSON.parse(packed.stdout);
+  const info = Array.isArray(packedJSON) ? packedJSON[0] : packedJSON["rings-of-power"];
+  assert.ok(info?.filename, "npm pack must return an identifiable archive (npm 11 array or npm 12 package map)");
   const tarballSHA256 = createHash("sha256").update(await readFile(join(root, info.filename))).digest("hex");
   const expected = [
     ...(await readdir("src", { recursive: true })).filter(name => name.endsWith(".ts") && !name.endsWith(".d.ts")).flatMap(name => [".js", ".d.ts", ".js.map"].map(ext => `dist/src/${name.slice(0, -3)}${ext}`)),
     "examples/opencode.jsonc", "examples/coordination.jsonc", "package.json", "README.md",
+    "scripts/deployment.mjs", "scripts/environment.mjs", "scripts/release.mjs",
     ...[["invoice", "invoice"], ["exports", "export"], ["outbox", "outbox"]]
       .flatMap(([directory, module]) => ["PROJECT.md", `${module}.mjs`, `${module}.test.mjs`]
         .map((file) => `examples/scenarios/${directory}/${file}`)),
     ...["README.md", "operator-guide.md", "implementation-status.md", "dependency-review.md",
       "writing-guide.md", "work-hierarchy.md", "wizards-and-disputes.md", "coordination.md", "tooling.md",
-      "limitations.md", "scenarios.md", "storage-recovery.md", "autonomous-council.md", "goal-recovery.md"].map((path) => `docs/${path}`),
+       "limitations.md", "scenarios.md", "storage-recovery.md", "autonomous-council.md", "goal-recovery.md", "upgrades.md"].map((path) => `docs/${path}`),
   ];
   assert.deepEqual(info.files.map((file: { path: string }) => file.path).sort(), expected.sort(),
     "The package must contain only the current runtime, example, and documentation");
@@ -47,7 +51,7 @@ test("installed package loads and classifies a real native permission rejection 
       "./commands": "./dist/src/command-outcome.js", "./command-view": "./dist/src/command-view.js" });
   await Effect.runPromise(Effect.scoped(Effect.gen(function*(): Effect.fn.Return<void, unknown, Scope.Scope> {
     const host = yield* OpenCode.create<never>({
-      app: { version: "2.4.3" }, database: { path: join(root, "opencode.db") },
+      app: { version: sdkVersion }, database: { path: join(root, "opencode.db") },
       config: { directory: config, project: false, claude: false, content: JSON.stringify({ plugins: [{ package: installed, options: { statePath: join(root, "loader-council.sqlite") } }] }) },
       models: { fetch: false, snapshot: false }, fs: { filewatcher: false, fff: false },
     });
@@ -73,9 +77,6 @@ test("installed package loads and classifies a real native permission rejection 
   const pkg = JSON.parse(await readFile(join(process.cwd(), "package.json"), "utf8")) as {
     peerDependencies: Record<string, string>;
   };
-  const sdkVersion = JSON.parse(
-    await readFile(join(process.cwd(), "node_modules/@opencode/sdk/package.json"), "utf8"),
-  ).version as string;
   const dependencies = [
     ["@opencode/core", pkg.peerDependencies["@opencode/core"]!, sdkVersion, "@opencode/core/permission"],
     ["@opencode/plugin", pkg.peerDependencies["@opencode/plugin"]!, sdkVersion, "@opencode/plugin/effect"],
@@ -125,7 +126,7 @@ test("installed package loads and classifies a real native permission rejection 
   const objective = "Exercise the installed Rings native permission rejection without external inference.";
   const native = await Effect.runPromise(Effect.scoped(Effect.gen(function* (): Effect.fn.Return<{ rootID: string; metadata: unknown; toolNames: string[] }, unknown, Scope.Scope> {
     const host = yield* OpenCode.create<never>({
-      app: { version: "2.4.3" }, database: { path: join(root, "native-opencode.db") },
+      app: { version: sdkVersion }, database: { path: join(root, "native-opencode.db") },
       config: { directory: nativeConfig, project: false, claude: false, content: JSON.stringify({
         experimental: { subagent_depth: 3 },
         plugins: [{ package: installed, options: { statePath } }],

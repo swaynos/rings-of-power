@@ -27,12 +27,12 @@ jobs:
 
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7.0.1
 
-      - name: Setup Node.js 24
-        uses: actions/setup-node@v4
+      - name: Setup current supported Node.js
+        uses: actions/setup-node@v7.2.0
         with:
-          node-version: 24
+          node-version-file: .nvmrc
           cache: npm
 
       - name: Install dependencies
@@ -57,7 +57,7 @@ jobs:
 
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7.0.1
         with:
           fetch-depth: 2
 
@@ -126,11 +126,11 @@ jobs:
           fi
           echo "run=$RUN" >> "$GITHUB_OUTPUT"
 
-      - name: Setup Node.js 24
+      - name: Setup current supported Node.js
         if: steps.scope.outputs.run == 'true'
-        uses: actions/setup-node@v4
+        uses: actions/setup-node@v7.2.0
         with:
-          node-version: 24
+          node-version-file: .nvmrc
           cache: npm
 
       - name: Install base dependencies
@@ -158,9 +158,9 @@ jobs:
             "@opencode/core@${{ steps.opencode.outputs.version }}" \
             "@opencode/plugin@${{ steps.opencode.outputs.version }}" \
             "@opencode/schema@${{ steps.opencode.outputs.version }}" \
-            "@opencode/sdk@${{ steps.opencode.outputs.version }}"
-          npm install -g "@opencode/cli@${{ steps.opencode.outputs.version }}"
-          opencode --version
+            "@opencode/sdk@${{ steps.opencode.outputs.version }}" \
+            "@opencode/cli@${{ steps.opencode.outputs.version }}"
+          ./node_modules/.bin/opencode --version
 
       - name: Verify against latest OpenCode 2.x SDK
         if: steps.scope.outputs.run == 'true'
