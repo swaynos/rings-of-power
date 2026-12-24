@@ -50,19 +50,19 @@
     "pack:check": "npm pack --dry-run"
   },
   "peerDependencies": {
-    "@opencode/plugin": "2.6.5",
-    "@opencode/schema": "2.6.5",
+    "@opencode/plugin": "2.6.6",
+    "@opencode/schema": "2.6.6",
     "effect": "4.1.0",
-    "@opencode/core": "2.6.5"
+    "@opencode/core": "2.6.6"
   },
   "devDependencies": {
-    "@opencode/cli": "2.6.5",
-    "@opencode/plugin": "2.6.5",
-    "@opencode/schema": "2.6.5",
-    "@opencode/sdk": "2.6.5",
+    "@opencode/cli": "2.6.6",
+    "@opencode/plugin": "2.6.6",
+    "@opencode/schema": "2.6.6",
+    "@opencode/sdk": "2.6.6",
     "@types/node": "26.6.12",
     "effect": "4.1.0",
     "typescript": "7.1.2",
-    "@opencode/core": "2.6.5"
+    "@opencode/core": "2.6.6"
   }
 }
